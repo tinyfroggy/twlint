@@ -126,7 +126,10 @@ describe("plugin in oxlint", () => {
       ),
     );
 
-    const output = run(oxlintBin, ["conflict.tsx"], tmpDir);
+    // Limit Oxlint to 1 thread here: each worker thread reserves ~6.5 GiB of
+    // virtual memory for fixed-size AST arenas, which can cause Linux fork()
+    // inside delegated CLI spawning to hit ENOMEM on 16 GiB CI runners.
+    const output = run(oxlintBin, ["--threads=1", "conflict.tsx"], tmpDir);
 
     expect(output).toContain("twlinter(cssConflict)");
     expect(output).toContain("'inline-flex' applies the same CSS properties as 'block'");
