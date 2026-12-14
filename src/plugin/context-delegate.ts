@@ -69,13 +69,16 @@ function loadDelegate(): DelegateCache | null {
       cwd: process.cwd(),
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (error) {
     // The CLI exits non-zero when it reports findings; its JSON still lands on
     // stdout, so read it from the error rather than giving up.
-    const captured = (error as { stdout?: string }).stdout;
+    const execError = error as { stdout?: string; stderr?: string; message?: string };
+    const captured = execError.stdout;
     if (typeof captured !== "string" || captured.trim() === "") {
+      const detail = execError.stderr?.trim() || execError.message || "unknown error";
+      process.stderr.write(`twlinter: delegated CLI failed: ${detail}\n`);
       cache = null;
       return cache;
     }

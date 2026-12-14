@@ -48,6 +48,9 @@ describe("plugin in oxlint", () => {
 
     const build = run(tscBin, ["-p", "tsconfig.json", "--outDir", outDir], root);
     expect(existsSync(path.join(outDir, "plugin.js")), build).toBe(true);
+    // Mirror the published package's `"type": "module"` so Node 20/22/24 always
+    // load the compiled ESM CLI and worker files even inside a CJS user project.
+    writeFileSync(path.join(outDir, "package.json"), JSON.stringify({ type: "module" }));
     pluginPath = path.join(outDir, "plugin.js");
   }, 60_000);
 
