@@ -67,8 +67,8 @@ export function getShorthandClassDiagnostics(
     const origSet = new Set(classes);
     const canonSet = new Set(canonicalized);
 
-    const removed = classes.filter((c) => !canonSet.has(c));
-    const added = canonicalized.filter((c) => !origSet.has(c));
+    const removed = [...new Set(classes.filter((c) => !canonSet.has(c)))];
+    const added = [...new Set(canonicalized.filter((c) => !origSet.has(c)))];
 
     const pos = document.positionAt(offset);
 
@@ -79,14 +79,23 @@ export function getShorthandClassDiagnostics(
         column: pos.character + 1,
         severity: "warning",
         rule: "shorthand-classes",
-        message:
-          removed.length === 1 && added.length === 1
-            ? `Replace \`${removed[0]}\` with \`${added[0]}\``
-            : `Replace \`${removed.join(" ")}\` with ${added.map((c) => `\`${c}\``).join(", ")}`,
+        message: formatShorthandMessage(removed, added),
         source: "tw",
       });
     }
   }
 
   return diagnostics;
+}
+
+function formatShorthandMessage(removed: string[], added: string[]): string {
+  if (added.length === 0) {
+    return `Remove \`${removed.join(" ")}\``;
+  }
+
+  if (removed.length === 1 && added.length === 1) {
+    return `Replace \`${removed[0]}\` with \`${added[0]}\``;
+  }
+
+  return `Replace \`${removed.join(" ")}\` with ${added.map((c) => `\`${c}\``).join(", ")}`;
 }

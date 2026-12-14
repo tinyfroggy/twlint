@@ -73,7 +73,13 @@ export async function runResolvedRules(
     let produced: Diagnostic[];
     try {
       produced = await runRule(rule, ctx);
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      skipped.push({
+        id: rule.meta.id,
+        severity: rule.severity === "error" ? "error" : "warn",
+        reason: `rule threw: ${message}`,
+      });
       continue;
     }
 

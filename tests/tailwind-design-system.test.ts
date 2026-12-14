@@ -56,6 +56,15 @@ describe("loadDesignSystem", () => {
       expect(result.dependencyPaths.has(path.join(packageRoot, "dist", "tw-animate.css"))).toBe(
         true,
       );
+
+      const ds = result.designSystem as {
+        compile?: (classes: string[]) => unknown[];
+        dependencies?: () => Set<string>;
+      };
+      expect(typeof ds.compile).toBe("function");
+      expect(ds.compile?.(["inline-flex", "block"])).toHaveLength(2);
+      expect(typeof ds.dependencies).toBe("function");
+      expect(ds.dependencies?.()).toBe(result.dependencyPaths);
     });
   });
 });

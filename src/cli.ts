@@ -156,10 +156,12 @@ function renderExplain(
   const lines: string[] = ["Rule report:"];
 
   for (const rule of listRules(config)) {
-    if (ran.has(rule.id)) {
-      lines.push(`  ran     ${rule.id}`);
+    if (skipped.has(rule.id) && ran.has(rule.id)) {
+      lines.push(`  partial ${rule.id} — ${skipped.get(rule.id)!.reason}`);
     } else if (skipped.has(rule.id)) {
       lines.push(`  skipped ${rule.id} — ${skipped.get(rule.id)!.reason}`);
+    } else if (ran.has(rule.id)) {
+      lines.push(`  ran     ${rule.id}`);
     } else if (rule.status === "off") {
       lines.push(`  off     ${rule.id}`);
     } else {

@@ -13,6 +13,7 @@ import { runResolvedRules } from "../rules/run.js";
 import { resolveConfig } from "../rules/config.js";
 
 import type { ClassKind } from "../core/class-kind.js";
+import { resolveInstalledTailwind } from "../discovery/resolve-tailwind-project.js";
 import type { TailwindProject } from "../discovery/resolve-tailwind-project.js";
 import type { CandidateInput, Diagnostic } from "../types.js";
 import type { RuleRunContext, RunResult } from "../rules/run.js";
@@ -45,6 +46,25 @@ export async function createValidationState(project: TailwindProject) {
   }
 
   const { dependencyPaths, designSystem } = await loadDesignSystem(project.cssEntry);
+  const design = designSystem as Record<string, unknown>;
+  if (typeof design.compile !== "function" && typeof design.candidatesToAst === "function") {
+    const candidatesToAst = design.candidatesToAst as (classes: string[]) => unknown[];
+    design.compile = (classes: string[]) => candidatesToAst.call(designSystem, classes);
+  }
+  if (typeof design.dependencies !== "function") {
+    design.dependencies = () => dependencyPaths;
+  }
+
+  const invalidCandidates = design.invalidCandidates;
+  const blocklist =
+    invalidCandidates &&
+    typeof (invalidCandidates as Iterable<unknown>)[Symbol.iterator] === "function"
+      ? [...(invalidCandidates as Iterable<string>)]
+      : [];
+
+  const installed = resolveInstalledTailwind(project.rootDir);
+  const version = installed?.major === 4 ? installed.version : "4.0.0";
+
   const settings = getDefaultTailwindSettings();
 
   // Harden class extraction: by default the language service only scans
@@ -58,8 +78,9 @@ export async function createValidationState(project: TailwindProject) {
 
   const state = createState({
     v4: true,
-    version: "4",
+    version,
     separator: ":",
+    blocklist,
     designSystem: designSystem as never,
     editor: {
       folder: process.cwd(),

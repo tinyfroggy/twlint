@@ -41,9 +41,12 @@ try {
           );
           diagnostics.push(...result.diagnostics);
           for (const id of result.ran) ran.add(id);
-          for (const rule of result.skipped) skipped.set(rule.id, rule);
-        } catch {
-          process.stderr.write(`tw: skipping ${candidate.file} (language service error)\n`);
+          for (const rule of result.skipped) {
+            if (!skipped.has(rule.id)) skipped.set(rule.id, rule);
+          }
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err);
+          process.stderr.write(`tw: skipping ${candidate.file} (${detail})\n`);
         }
       }),
     );

@@ -362,4 +362,39 @@ describe("getShorthandClassDiagnostics", () => {
 
     expect(diags).toHaveLength(1);
   });
+
+  it("uses Remove wording when canonicalization only removes a single class", () => {
+    mockDesignSystem.canonicalizeCandidates.mockImplementation((candidates: string[]) => {
+      if (candidates[0] === "inline-flex" && candidates[1] === "block") {
+        return ["inline-flex"];
+      }
+      return candidates;
+    });
+
+    const doc = TextDocument.create(
+      "file:///test.tsx",
+      "typescriptreact",
+      1,
+      '<div className="inline-flex block" />',
+    );
+    const diags = getShorthandClassDiagnostics(mockDesignSystem, doc, "/test.tsx");
+
+    expect(diags).toHaveLength(1);
+    expect(diags[0].message).toBe("Remove `block`");
+  });
+
+  it("uses Remove wording and deduplicates when multiple classes are removed with none added", () => {
+    mockDesignSystem.canonicalizeCandidates.mockImplementation(() => ["inline-flex"]);
+
+    const doc = TextDocument.create(
+      "file:///test.tsx",
+      "typescriptreact",
+      1,
+      '<div className="block inline-flex flex block" />',
+    );
+    const diags = getShorthandClassDiagnostics(mockDesignSystem, doc, "/test.tsx");
+
+    expect(diags).toHaveLength(1);
+    expect(diags[0].message).toBe("Remove `block flex`");
+  });
 });

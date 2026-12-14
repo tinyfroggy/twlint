@@ -119,4 +119,57 @@ describe("runRules", () => {
     expect(result.diagnostics).toHaveLength(1);
     expect(result.diagnostics[0]?.severity).toBe("error");
   });
+
+  it("records throwing rules in skipped instead of swallowing the error", async () => {
+    const throwingDoc = TextDocument.create(
+      "file:///test.tsx",
+      "typescriptreact",
+      1,
+      '<div className="inline-flex block" />',
+    );
+    const brokenDesignSystem = {
+      canonicalizeCandidates: () => {
+        throw new Error("boom in canonicalizeCandidates");
+      },
+    };
+
+    const result = await runRules(
+      {
+        file: "/test.tsx",
+        text: throwingDoc.getText(),
+        document: throwingDoc,
+        state: { v4: true, designSystem: brokenDesignSystem },
+        designSystem: brokenDesignSystem,
+        tailwindVersion: 4,
+      },
+      { rules: { "shorthand-classes": "warn" } },
+    );
+
+    expect(result.ran).not.toContain("shorthand-classes");
+    expect(result.skipped).toContainEqual({
+      id: "shorthand-classes",
+      severity: "warn",
+      reason: "rule threw: boom in canonicalizeCandidates",
+    });
+  });
+
+  it("skips v4-only rules on Tailwind v3 projects", async () => {
+    const result = await runRules(
+      {
+        file: "/test.tsx",
+        text: '<div className="w-[100%]" />',
+        document,
+        state: { v4: false },
+        designSystem: undefined,
+        tailwindVersion: 3,
+      },
+      { rules: { suggestCanonicalClasses: "warn", usedBlocklistedClass: "warn" } },
+    );
+
+    expect(result.ran).not.toContain("suggestCanonicalClasses");
+    expect(result.ran).not.toContain("usedBlocklistedClass");
+    expect(result.skipped.map((r) => r.id)).toEqual(
+      expect.arrayContaining(["suggestCanonicalClasses", "usedBlocklistedClass"]),
+    );
+  });
 });
