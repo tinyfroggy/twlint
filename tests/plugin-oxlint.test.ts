@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync, existsSync, symlinkSync, unlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,17 +23,12 @@ let pluginPath: string;
 let nodeModulesLink: string;
 
 function run(command: string, args: string[], cwd: string): string {
-  try {
-    return execFileSync(command, args, {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (error) {
-    const stdout = (error as { stdout?: string }).stdout ?? "";
-    const stderr = (error as { stderr?: string }).stderr ?? "";
-    return `${stdout}${stderr}`;
-  }
+  const result = spawnSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return `${result.stdout ?? ""}${result.stderr ?? ""}`;
 }
 
 describe("plugin in oxlint", () => {
