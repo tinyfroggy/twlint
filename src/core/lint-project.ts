@@ -99,9 +99,13 @@ async function validateCandidates(
         );
         diagnostics.push(...result.diagnostics);
         for (const id of result.ran) ran.add(id);
-        for (const rule of result.skipped) skipped.set(rule.id, rule);
-      } catch {
-        // A single file failure should not hide the rest.
+        for (const rule of result.skipped) {
+          if (!skipped.has(rule.id)) skipped.set(rule.id, rule);
+        }
+      } catch (err) {
+        // A single file failure should not hide the rest, but surface it so it is never silent.
+        const detail = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`tw: skipping ${candidate.file} (${detail})\n`);
       }
     }
 
@@ -124,7 +128,11 @@ async function validateCandidates(
             skipped: message.skipped ?? [],
           }),
         );
-        worker.on("error", () => resolve({ diagnostics: [], ran: [], skipped: [] }));
+        worker.on("error", (err) => {
+          const detail = err instanceof Error ? err.message : String(err);
+          process.stderr.write(`tw: validation worker error (${detail})\n`);
+          resolve({ diagnostics: [], ran: [], skipped: [] });
+        });
         worker.postMessage(chunk);
       });
 
@@ -140,7 +148,9 @@ async function validateCandidates(
   for (const result of results) {
     diagnostics.push(...result.diagnostics);
     for (const id of result.ran) ran.add(id);
-    for (const rule of result.skipped) skipped.set(rule.id, rule);
+    for (const rule of result.skipped) {
+      if (!skipped.has(rule.id)) skipped.set(rule.id, rule);
+    }
   }
 
   return { diagnostics, ran: [...ran], skipped: [...skipped.values()] };

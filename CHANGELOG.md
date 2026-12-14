@@ -1,5 +1,14 @@
 # twlinter
 
+## 0.8.3
+
+### Patch Changes
+
+- Fix `cssConflict` silently failing on Tailwind CSS v4 by attaching `compile` (via `candidatesToAst`) and `dependencies` to the loaded v4 design system, and wire v4 `invalidCandidates` into `state.blocklist` so `usedBlocklistedClass` works on v4.
+- Surface rule runtime exceptions in `skippedRules`, `--explain`, `--doctor` (via a lightweight health probe), and the ESLint/Oxlint plugin instead of silently swallowing errors.
+- Mark `suggestCanonicalClasses` and `usedBlocklistedClass` as v4-only (`design-system`) so `--doctor` and scans accurately report them as skipped on Tailwind v3 projects.
+- Fix `shorthand-classes` message formatting when canonicalization only removes classes (`Remove \`...\`` instead of a dangling `Replace \`...\` with `).
+
 ## 0.8.2
 
 ### Patch Changes

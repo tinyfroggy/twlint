@@ -98,6 +98,8 @@ function runTextRule(rule: RuleMeta, text: string, file: string, options: unknow
   );
 }
 
+const warnedPluginRules = new Set<string>();
+
 function createRule(rule: RuleMeta): RuleModule {
   return {
     meta: metaFor(rule),
@@ -114,7 +116,12 @@ function createRule(rule: RuleMeta): RuleModule {
               rule.capability === "text"
                 ? runTextRule(rule, sourceCode.getText(), file, context.options?.[0])
                 : getDelegatedDiagnostics(file, rule.id);
-          } catch {
+          } catch (error) {
+            if (!warnedPluginRules.has(rule.id)) {
+              warnedPluginRules.add(rule.id);
+              const detail = error instanceof Error ? error.message : String(error);
+              process.stderr.write(`twlinter: rule "${rule.id}" threw: ${detail}\n`);
+            }
             return;
           }
 

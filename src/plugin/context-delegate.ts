@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
-import type { Diagnostic } from "../types.js";
+import type { Diagnostic, SkippedRule } from "../types.js";
 
 /**
  * The design-system rules need an async Tailwind compile, but ESLint/Oxlint
@@ -25,7 +25,13 @@ const CONTEXT_RULE_IDS = new Set([
 
 type DiagnosticsByFile = Map<string, Map<string, Diagnostic[]>>;
 
-let cache: DiagnosticsByFile | null | undefined;
+type DelegateCache = {
+  byFile: DiagnosticsByFile;
+  failedRules: Map<string, string>;
+};
+
+let cache: DelegateCache | null | undefined;
+const warnedRules = new Set<string>();
 
 function relativeToCwd(file: string): string {
   try {
@@ -43,7 +49,7 @@ function resolveCliPath(): string | null {
   return candidates.find((candidate) => existsSync(candidate)) ?? null;
 }
 
-function loadDelegate(): DiagnosticsByFile | null {
+function loadDelegate(): DelegateCache | null {
   if (cache !== undefined) return cache;
 
   if (process.env.TWLINTER_DELEGATE === "0") {
@@ -77,8 +83,18 @@ function loadDelegate(): DiagnosticsByFile | null {
   }
 
   try {
-    const payload = JSON.parse(stdout) as { diagnostics?: Diagnostic[] };
+    const payload = JSON.parse(stdout) as {
+      diagnostics?: Diagnostic[];
+      rules?: { skipped?: SkippedRule[] };
+    };
     const byFile: DiagnosticsByFile = new Map();
+    const failedRules = new Map<string, string>();
+
+    for (const skipped of payload.rules?.skipped ?? []) {
+      if (skipped.reason.startsWith("rule threw:")) {
+        failedRules.set(skipped.id, skipped.reason);
+      }
+    }
 
     for (const diagnostic of payload.diagnostics ?? []) {
       if (!CONTEXT_RULE_IDS.has(diagnostic.rule)) continue;
@@ -92,7 +108,7 @@ function loadDelegate(): DiagnosticsByFile | null {
       rules.set(diagnostic.rule, list);
     }
 
-    cache = byFile;
+    cache = { byFile, failedRules };
   } catch {
     cache = null;
   }
@@ -102,12 +118,20 @@ function loadDelegate(): DiagnosticsByFile | null {
 
 /** Diagnostics for one rule and file, or an empty list when unavailable. */
 export function getDelegatedDiagnostics(file: string, ruleId: string): Diagnostic[] {
-  const byFile = loadDelegate();
-  if (!byFile) return [];
-  return byFile.get(relativeToCwd(file))?.get(ruleId) ?? [];
+  const loaded = loadDelegate();
+  if (!loaded) return [];
+
+  const failure = loaded.failedRules.get(ruleId);
+  if (failure && !warnedRules.has(ruleId)) {
+    warnedRules.add(ruleId);
+    process.stderr.write(`twlinter: rule "${ruleId}" failed (${failure})\n`);
+  }
+
+  return loaded.byFile.get(relativeToCwd(file))?.get(ruleId) ?? [];
 }
 
 /** Force the delegate to load (used by tests). */
 export function resetDelegateForTesting(): void {
   cache = undefined;
+  warnedRules.clear();
 }

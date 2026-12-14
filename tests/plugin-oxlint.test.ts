@@ -97,4 +97,41 @@ describe("plugin in oxlint", () => {
     expect(output).toContain("twlinter(no-raw-colors)");
     expect(output).toContain("bg-pink-500");
   });
+
+  it("reports delegated cssConflict diagnostics on a Tailwind v4 project", () => {
+    writeFileSync(
+      path.join(tmpDir, "package.json"),
+      JSON.stringify({
+        name: "v4-plugin-test",
+        private: true,
+        dependencies: { tailwindcss: "^4" },
+      }),
+    );
+    writeFileSync(path.join(tmpDir, "app.css"), '@import "tailwindcss";\n');
+    writeFileSync(
+      path.join(tmpDir, ".oxlintrc.json"),
+      JSON.stringify(
+        {
+          jsPlugins: [pluginPath],
+          rules: {
+            "twlinter/cssConflict": "warn",
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    writeFileSync(
+      path.join(tmpDir, "conflict.tsx"),
+      ["export function Box() {", '  return <div className="inline-flex block" />;', "}", ""].join(
+        "\n",
+      ),
+    );
+
+    const output = run(oxlintBin, ["conflict.tsx"], tmpDir);
+
+    expect(output).toContain("twlinter(cssConflict)");
+    expect(output).toContain("'inline-flex' applies the same CSS properties as 'block'");
+    expect(output).toContain("'block' applies the same CSS properties as 'inline-flex'");
+  });
 });

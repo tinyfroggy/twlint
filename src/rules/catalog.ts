@@ -146,7 +146,7 @@ export const RULE_CATALOG: readonly RuleMeta[] = [
     description: "Suggest canonical class forms, e.g. `w-[350px]` -> `w-87.5`.",
     type: "suggestion",
     defaultSeverity: "warn",
-    capability: "design-system-or-v3",
+    capability: "design-system",
   },
   {
     id: "cssConflict",
@@ -160,7 +160,7 @@ export const RULE_CATALOG: readonly RuleMeta[] = [
     description: "Disallow classes blocked by the Tailwind configuration.",
     type: "problem",
     defaultSeverity: "warn",
-    capability: "design-system-or-v3",
+    capability: "design-system",
   },
   {
     id: "shorthand-classes",

@@ -42,6 +42,17 @@ export async function loadDesignSystem(cssEntry: string): Promise<LoadedDesignSy
     },
   });
 
+  // `@tailwindcss/language-service` expects the IntelliSense server wrappers
+  // `compile(classes)` and `dependencies()` on the loaded v4 design system.
+  const ds = designSystem as Record<string, unknown>;
+  if (typeof ds.compile !== "function" && typeof ds.candidatesToAst === "function") {
+    const candidatesToAst = ds.candidatesToAst as (classes: string[]) => unknown[];
+    ds.compile = (classes: string[]) => candidatesToAst.call(designSystem, classes);
+  }
+  if (typeof ds.dependencies !== "function") {
+    ds.dependencies = () => dependencyPaths;
+  }
+
   return {
     dependencyPaths,
     designSystem,

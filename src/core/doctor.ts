@@ -1,4 +1,11 @@
-import { createValidationState, type ThemeContext } from "../adapters/tailwind-language-service.js";
+import path from "node:path";
+
+import {
+  createValidationState,
+  validateCandidateWithResult,
+  type ThemeContext,
+} from "../adapters/tailwind-language-service.js";
+import type { SkippedRule } from "../types.js";
 import {
   resolveInstalledTailwind,
   resolveTailwindProject,
@@ -62,6 +69,7 @@ export async function runDoctor(
   let theme: ThemeContext | undefined;
   let dependencies = 0;
   let designError: string | null = null;
+  const runtimeFailures = new Map<string, SkippedRule>();
 
   if (project) {
     try {
@@ -70,6 +78,27 @@ export async function runDoctor(
       v3 = project.version === 3;
       theme = validation.theme;
       dependencies = countDependencies(validation.dependencyPaths);
+
+      // Probe enabled rules on a small synthetic snippet so any rule that
+      // throws against the loaded Tailwind state is reported as broken rather
+      // than falsely listed as active.
+      const probe = await validateCandidateWithResult(
+        validation.state,
+        validation.designSystem,
+        {
+          file: path.join(rootDir, "__twlinter_doctor_probe__.tsx"),
+          text: '<div className="inline-flex block w-[100%] px-4 py-4 flex-cols bg-red-500" />',
+        },
+        validation.dependencyPaths,
+        validation.theme,
+        config ?? undefined,
+      );
+      for (const skipped of probe.skipped) {
+        if (skipped.reason.startsWith("rule threw:")) {
+          runtimeFailures.set(skipped.id, skipped);
+          warnings.push(`Rule "${skipped.id}" failed health check (${skipped.reason})`);
+        }
+      }
     } catch (error) {
       designError = error instanceof Error ? error.message : String(error);
       warnings.push(`Could not load the Tailwind design system: ${designError}`);
@@ -88,6 +117,11 @@ export async function runDoctor(
 
     if (rule.severity === "off") {
       return { ...base, status: "off" as const, reason: "disabled in config" };
+    }
+
+    const failed = runtimeFailures.get(rule.meta.id);
+    if (failed) {
+      return { ...base, status: "skipped" as const, reason: failed.reason };
     }
 
     const capability = describeCapability(rule.meta.capability, {
