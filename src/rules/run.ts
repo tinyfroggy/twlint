@@ -9,7 +9,7 @@ import { isUndeclaredColorToken } from "../custom-rules/index.js";
 
 import { resolveConfig } from "./config.js";
 
-import type { CustomRuleOptions, NoRawColorsPolicy } from "../custom-rules/index.js";
+import type { ClassPolicy, CustomRuleOptions, NoRawColorsPolicy } from "../custom-rules/index.js";
 import type { Diagnostic, SkippedRule } from "../types.js";
 import type { ResolvedConfig, ResolvedRule, TwlinterConfig } from "./config.js";
 import type { ThemeContext } from "../adapters/tailwind-language-service.js";
@@ -147,6 +147,8 @@ function buildCustomOptions(
   const options: CustomRuleOptions = {
     tailwindVersion: ctx.tailwindVersion,
     themeColors: ctx.theme?.colors,
+    spacingBase: ctx.theme?.spacingBase,
+    fontSizes: ctx.theme?.fontSizes,
     themeFile: ctx.theme?.file,
     resolveColor: ctx.theme?.resolveColor,
     classifyClass: ctx.theme?.classifyClass,
@@ -154,6 +156,14 @@ function buildCustomOptions(
 
   if (id === "no-raw-colors" && rule.options !== undefined) {
     options.noRawColors = rule.options as NoRawColorsPolicy;
+  }
+
+  if (id === "no-arbitrary-values" && rule.options !== undefined) {
+    options.noArbitraryValues = rule.options as ClassPolicy;
+  }
+
+  if (id === "no-restricted-classes" && rule.options !== undefined) {
+    options.noRestrictedClasses = rule.options as ClassPolicy;
   }
 
   return options;

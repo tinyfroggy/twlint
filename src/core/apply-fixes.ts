@@ -1,16 +1,17 @@
 import { chmod, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import type { FixChange } from "./diff.js";
 import type { Diagnostic } from "../types.js";
 
 type AppliedFix = { start: number; end: number; text: string };
 
 /**
- * Write every diagnostic fix back to its file. Fixes are applied left to
- * right, and overlapping or duplicate ranges are skipped. Returns the number
- * of files changed.
+ * Compute the result of every diagnostic fix without touching the disk. Fixes
+ * are applied left to right, and overlapping or duplicate ranges are skipped.
+ * Only files that would actually change are returned.
  */
-export async function applyFixes(diagnostics: Diagnostic[]): Promise<number> {
+export async function computeFixes(diagnostics: Diagnostic[]): Promise<FixChange[]> {
   const byFile = new Map<string, AppliedFix[]>();
 
   for (const diagnostic of diagnostics) {
@@ -25,7 +26,7 @@ export async function applyFixes(diagnostics: Diagnostic[]): Promise<number> {
     byFile.set(file, fixes);
   }
 
-  let changed = 0;
+  const changes: FixChange[] = [];
 
   for (const [file, fixes] of byFile) {
     let original: string;
@@ -50,13 +51,24 @@ export async function applyFixes(diagnostics: Diagnostic[]): Promise<number> {
 
     result += original.slice(cursor);
 
-    if (result !== original) {
-      await writeFileAtomically(file, result);
-      changed++;
-    }
+    if (result !== original) changes.push({ file, original, result });
   }
 
-  return changed;
+  return changes;
+}
+
+/**
+ * Write every diagnostic fix back to its file. Returns the number of files
+ * changed.
+ */
+export async function applyFixes(diagnostics: Diagnostic[]): Promise<number> {
+  const changes = await computeFixes(diagnostics);
+
+  for (const change of changes) {
+    await writeFileAtomically(change.file, change.result);
+  }
+
+  return changes.length;
 }
 
 /**

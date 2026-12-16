@@ -16,7 +16,7 @@ export type RuleCapability = "text" | "design-system" | "design-system-or-v3";
 
 export type RuleType = "problem" | "suggestion" | "layout";
 
-export type RuleDefaultSeverity = "error" | "warn";
+export type RuleDefaultSeverity = "error" | "warn" | "off";
 
 export type RuleMeta = {
   id: string;
@@ -55,6 +55,18 @@ const NO_RAW_COLORS_SCHEMA = [
           additionalProperties: false,
         },
       },
+    },
+    additionalProperties: false,
+  },
+];
+
+const CLASS_POLICY_SCHEMA = [
+  {
+    type: "object",
+    properties: {
+      allow: { type: "array", items: { type: "string" } },
+      deny: { type: "array", items: { type: "string" } },
+      message: { type: "string" },
     },
     additionalProperties: false,
   },
@@ -175,6 +187,92 @@ export const RULE_CATALOG: readonly RuleMeta[] = [
     type: "problem",
     defaultSeverity: "warn",
     capability: "design-system-or-v3",
+  },
+  {
+    id: "no-deprecated-classes",
+    description: "Disallow utilities removed or deprecated in Tailwind CSS v4.",
+    type: "problem",
+    defaultSeverity: "warn",
+    capability: "text",
+    fixable: "code",
+  },
+  {
+    id: "prefer-shorthand-spacing",
+    description: "Prefer `p-4` over `px-4 py-4` and other collapsible utility pairs.",
+    type: "suggestion",
+    defaultSeverity: "warn",
+    capability: "text",
+    fixable: "code",
+  },
+  {
+    id: "prefer-slash-opacity",
+    description: "Prefer `bg-black/50` over the removed `bg-opacity-*` utilities.",
+    type: "suggestion",
+    defaultSeverity: "warn",
+    capability: "text",
+    fixable: "code",
+  },
+  {
+    id: "require-static-classes",
+    description: "Disallow class lists built by string concatenation or interpolation.",
+    type: "problem",
+    defaultSeverity: "warn",
+    capability: "text",
+  },
+  {
+    id: "no-arbitrary-values",
+    description: "Disallow arbitrary values such as `p-[13px]` unless explicitly allowed.",
+    type: "suggestion",
+    defaultSeverity: "off",
+    capability: "text",
+    schema: CLASS_POLICY_SCHEMA,
+  },
+  {
+    id: "prefer-logical-properties",
+    description: "Prefer logical properties such as `ms-4` over `ml-4` for RTL support.",
+    type: "suggestion",
+    defaultSeverity: "off",
+    capability: "text",
+    fixable: "code",
+  },
+  {
+    id: "no-inline-styles",
+    description: "Disallow inline `style` attributes in favor of Tailwind utilities.",
+    type: "problem",
+    defaultSeverity: "off",
+    capability: "text",
+  },
+  {
+    id: "no-unnecessary-whitespace",
+    description: "Disallow repeated or trailing whitespace inside class lists.",
+    type: "suggestion",
+    defaultSeverity: "warn",
+    capability: "text",
+    fixable: "whitespace",
+  },
+  {
+    id: "enforce-important-position",
+    description: "Enforce the v4 trailing `!` important modifier position.",
+    type: "suggestion",
+    defaultSeverity: "warn",
+    capability: "text",
+    fixable: "code",
+  },
+  {
+    id: "enforce-variable-syntax",
+    description: "Prefer the v4 `(--var)` shorthand over `[var(--var)]`.",
+    type: "suggestion",
+    defaultSeverity: "warn",
+    capability: "text",
+    fixable: "code",
+  },
+  {
+    id: "no-restricted-classes",
+    description: "Disallow classes listed in the project's `deny` policy.",
+    type: "problem",
+    defaultSeverity: "off",
+    capability: "text",
+    schema: CLASS_POLICY_SCHEMA,
   },
 ] as const;
 

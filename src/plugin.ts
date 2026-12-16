@@ -2,7 +2,7 @@ import { CUSTOM_RULES } from "./custom-rules/index.js";
 import { RULE_CATALOG } from "./rules/catalog.js";
 import { getDelegatedDiagnostics } from "./plugin/context-delegate.js";
 
-import type { NoRawColorsPolicy } from "./custom-rules/index.js";
+import type { ClassPolicy, NoRawColorsPolicy } from "./custom-rules/index.js";
 import type { RuleMeta } from "./rules/catalog.js";
 import type { Diagnostic } from "./types.js";
 
@@ -89,13 +89,18 @@ function runTextRule(rule: RuleMeta, text: string, file: string, options: unknow
   const check = CUSTOM_RULES[rule.id];
   if (!check) return [];
 
-  return check(
-    text,
-    file,
-    rule.id === "no-raw-colors" && options !== undefined
-      ? { noRawColors: options as NoRawColorsPolicy }
-      : undefined,
-  );
+  if (options === undefined) return check(text, file);
+
+  switch (rule.id) {
+    case "no-raw-colors":
+      return check(text, file, { noRawColors: options as NoRawColorsPolicy });
+    case "no-arbitrary-values":
+      return check(text, file, { noArbitraryValues: options as ClassPolicy });
+    case "no-restricted-classes":
+      return check(text, file, { noRestrictedClasses: options as ClassPolicy });
+    default:
+      return check(text, file);
+  }
 }
 
 const warnedPluginRules = new Set<string>();

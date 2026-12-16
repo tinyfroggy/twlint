@@ -726,6 +726,25 @@ describe("custom rules", () => {
       expect(diags[0].message).toContain('fill="#ec4899"');
     });
 
+    it("does not autofix literal color attributes to currentColor without a theme token", () => {
+      const diags = runCustomRules(
+        ["no-raw-colors"],
+        '<svg fill="#000" stroke="#2b2b2b" />',
+        "/test.tsx",
+      );
+      expect(diags).toHaveLength(2);
+      expect(diags.every((diag) => diag.fix === undefined)).toBe(true);
+    });
+
+    it("autofixes literal color attributes to the nearest theme token", () => {
+      const diags = runCustomRules(["no-raw-colors"], '<svg fill="#ec4899" />', "/test.tsx", {
+        themeColors: new Set(["primary"]),
+        resolveColor: (name) => (name === "primary" ? "#ec4899" : null),
+      });
+      expect(diags).toHaveLength(1);
+      expect(diags[0].fix?.text).toBe("var(--color-primary)");
+    });
+
     it("leaves cascade and token attribute values alone", () => {
       const diags = runCustomRules(
         ["no-raw-colors"],

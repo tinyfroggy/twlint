@@ -1,4 +1,12 @@
+import path from "node:path";
+
+import { unifiedDiff } from "../core/diff.js";
+
 import type { Diagnostic, LintResult } from "../types.js";
+
+function relative(file: string): string {
+  return path.relative(process.cwd(), file).split(path.sep).join("/");
+}
 
 export function renderJson(result: LintResult): string {
   const errors = result.diagnostics.filter((d) => d.severity === "error").length;
@@ -15,6 +23,19 @@ export function renderJson(result: LintResult): string {
       ran: result.ranRules ?? [],
       skipped: result.skippedRules ?? [],
     },
+    ...(result.changes && result.changes.length > 0
+      ? {
+          changes: result.changes.map((change) => ({
+            file: relative(change.file),
+            diff: unifiedDiff(
+              change.original,
+              change.result,
+              `a/${relative(change.file)}`,
+              `b/${relative(change.file)}`,
+            ),
+          })),
+        }
+      : {}),
     diagnostics: result.diagnostics.map((d: Diagnostic) => ({
       file: d.file,
       line: d.line,

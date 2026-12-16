@@ -4,6 +4,8 @@ import {
   createValidationState,
   validateCandidateWithResult,
 } from "../adapters/tailwind-language-service.js";
+import { filterSuppressed } from "./suppressions.js";
+import { configForFile } from "../rules/config.js";
 
 import type { TailwindProject } from "../discovery/resolve-tailwind-project.js";
 import type { Diagnostic, SkippedRule } from "../types.js";
@@ -37,9 +39,9 @@ try {
             candidate,
             dependencyPaths,
             theme,
-            config,
+            configForFile(config, candidate.file),
           );
-          diagnostics.push(...result.diagnostics);
+          diagnostics.push(...filterSuppressed(result.diagnostics, candidate.text));
           for (const id of result.ran) ran.add(id);
           for (const rule of result.skipped) {
             if (!skipped.has(rule.id)) skipped.set(rule.id, rule);

@@ -9,6 +9,7 @@ import {
   validateCandidateWithResult,
 } from "../src/adapters/tailwind-language-service.js";
 import { RULE_IDS } from "../src/rules/catalog.js";
+import { resolveConfig } from "../src/rules/config.js";
 import { runDoctor } from "../src/core/doctor.js";
 
 const require = createRequire(import.meta.url);
@@ -50,7 +51,11 @@ describe("Tailwind v4 end-to-end rule execution", () => {
     );
 
     expect(result.skipped).toEqual([]);
-    expect([...result.ran].sort()).toEqual([...RULE_IDS].sort());
+    expect([...result.ran].sort()).toEqual(
+      resolveConfig()
+        .enabled.map((rule) => rule.meta.id)
+        .sort(),
+    );
   });
 
   it("reports cssConflict on both sides of inline-flex block", async () => {
@@ -143,11 +148,15 @@ describe("Tailwind v4 end-to-end rule execution", () => {
     });
   });
 
-  it("doctor reports all rules active with no warnings on Tailwind v4", async () => {
+  it("doctor reports every enabled rule active and no warnings on Tailwind v4", async () => {
     const report = await runDoctor(V4_FIXTURE_ROOT);
     expect(report.designSystem.loaded).toBe(true);
     expect(report.warnings).toEqual([]);
-    expect(report.rules.every((rule) => rule.status === "active")).toBe(true);
+    expect(report.rules.every((rule) => rule.status === "active" || rule.status === "off")).toBe(
+      true,
+    );
+    expect(report.rules.some((rule) => rule.status === "off")).toBe(true);
+    expect(RULE_IDS.length).toBeGreaterThanOrEqual(report.rules.length);
   });
 
   it("doctor accurately marks v4-only rules as skipped on Tailwind v3", async () => {

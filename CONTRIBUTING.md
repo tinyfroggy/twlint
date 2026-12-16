@@ -33,13 +33,15 @@ src/
   core/lint-project.ts           File discovery, worker orchestration, result sorting
   core/validation-worker.ts      Parallel validation worker
   core/doctor.ts                 Project and rule status for --doctor and --rules
-  core/apply-fixes.ts            Atomic --fix file writer
+  core/apply-fixes.ts            Atomic --fix file writer and dry-run planning
+  core/diff.ts                   Unified diff for --dry-run
+  core/suppressions.ts           Inline twlint-disable comment handling
   core/class-kind.ts             Class classification and edit distance
   core/shorthand-classes.ts      Design-system shorthand checks
-  core/theme-tokens.ts           Declared color-token reading
+  core/theme-tokens.ts           Declared color, spacing, and font-size tokens
   core/unknown-classes.ts        Unknown-class detection and spelling suggestions
   rules/catalog.ts               Single source of truth for every rule
-  rules/config.ts                Rule severity/option resolution and warnings
+  rules/config.ts                Rule resolution, per-file overrides, warnings
   rules/load-config.ts           Config file and package.json discovery
   rules/run.ts                   Per-file rule execution and capability gating
   custom-rules/index.ts          Rule registry and rule implementations
@@ -47,9 +49,10 @@ src/
   custom-rules/js-sites.ts       JS/TS class sites in helpers and template literals
   custom-rules/color-data.ts     Color utility parsing tables
   custom-rules/color-values.ts   Color distance and nearest-token helpers
+  custom-rules/deprecated-classes.ts  Tailwind v4 removed/renamed utilities
   discovery/                     Input, CSS-entry, and Tailwind project resolution
   adapters/                      Tailwind language service, v3 state, design system
-  reporters/                     Pretty, JSON, and doctor renderers
+  reporters/                     Pretty, JSON, GitHub, diff, and doctor renderers
   plugin/context-delegate.ts     Plugin-to-CLI bridge for design-system rules
 ```
 

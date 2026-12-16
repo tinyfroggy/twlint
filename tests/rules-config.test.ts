@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { TextDocument } from "../src/core/text-document.js";
 
 import { RULE_CATALOG, RULE_IDS } from "../src/rules/catalog.js";
-import { configWarnings, resolveConfig } from "../src/rules/config.js";
+import { configWarnings, configForFile, resolveConfig } from "../src/rules/config.js";
 import { runRules } from "../src/rules/run.js";
 
 describe("rule catalog", () => {
@@ -13,16 +13,72 @@ describe("rule catalog", () => {
   it("describes every rule", () => {
     for (const rule of RULE_CATALOG) {
       expect(rule.description.length).toBeGreaterThan(0);
-      expect(rule.defaultSeverity).toMatch(/^(warn|error)$/);
+      expect(rule.defaultSeverity).toMatch(/^(warn|error|off)$/);
     }
+  });
+
+  it("keeps opt-in rules off by default", () => {
+    const off = RULE_CATALOG.filter((rule) => rule.defaultSeverity === "off").map(
+      (rule) => rule.id,
+    );
+    expect(off).toEqual([
+      "no-arbitrary-values",
+      "prefer-logical-properties",
+      "no-inline-styles",
+      "no-restricted-classes",
+    ]);
+  });
+});
+
+describe("configForFile", () => {
+  const cwd = process.cwd();
+  const base = {
+    rules: { "no-raw-colors": "warn" as const },
+    overrides: [
+      {
+        files: ["**/*.test.tsx"],
+        rules: { "no-raw-colors": "off" as const, "no-magic-spacing": "error" as const },
+      },
+      { files: ["src/legacy/**"], rules: { "no-raw-colors": "error" as const } },
+    ],
+  };
+
+  it("returns the base config unchanged when no override matches", () => {
+    expect(configForFile(base, `${cwd}/src/app.tsx`)).toBe(base);
+  });
+
+  it("merges the matching override over the base rules", () => {
+    expect(configForFile(base, `${cwd}/src/app.test.tsx`)?.rules).toEqual({
+      "no-raw-colors": "off",
+      "no-magic-spacing": "error",
+    });
+  });
+
+  it("applies every matching override in order", () => {
+    expect(configForFile(base, `${cwd}/src/legacy/app.test.tsx`)?.rules).toEqual({
+      "no-raw-colors": "error",
+      "no-magic-spacing": "error",
+    });
+  });
+
+  it("ignores malformed overrides", () => {
+    const config = { overrides: [{ files: "src/**" }, null] } as never;
+    expect(configForFile(config, `${cwd}/src/app.tsx`)).toBe(config);
+  });
+
+  it("handles a config without overrides", () => {
+    expect(configForFile({ rules: {} }, `${cwd}/src/app.tsx`)).toEqual({ rules: {} });
+    expect(configForFile(undefined, `${cwd}/src/app.tsx`)).toBeUndefined();
   });
 });
 
 describe("resolveConfig", () => {
   it("enables every rule at its default severity with no config", () => {
     const resolved = resolveConfig();
-    expect(resolved.enabled).toHaveLength(RULE_CATALOG.length);
+    const enabledDefaults = RULE_CATALOG.filter((rule) => rule.defaultSeverity !== "off");
+    expect(resolved.enabled).toHaveLength(enabledDefaults.length);
     expect(resolved.enabled.every((rule) => rule.severity !== "off")).toBe(true);
+    expect(resolved.all).toHaveLength(RULE_CATALOG.length);
   });
 
   it("turns a rule off", () => {

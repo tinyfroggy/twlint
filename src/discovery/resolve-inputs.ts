@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { findFiles } from "./glob.js";
+import { loadGitignore } from "./gitignore.js";
 
 import {
   DEFAULT_IGNORED_PATH_SEGMENTS,
@@ -16,10 +17,12 @@ export async function resolveProjectInputFiles(
   const ignorePatterns = [...DEFAULT_IGNORE_PATTERNS, ...(ignore ?? [])];
 
   const cwd = process.cwd();
+  const gitignore = await loadGitignore(cwd);
   const matched = await findFiles(patterns, {
     cwd,
     dot: false,
     ignore: ignorePatterns,
+    ...(gitignore ? { isIgnored: gitignore } : {}),
   });
 
   return matched.filter((file) => !hasIgnoredPathSegment(path.relative(cwd, file)));

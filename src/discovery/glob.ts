@@ -20,9 +20,23 @@ export type FindFilesOptions = {
   ignore?: string[];
   /** Skip dotfiles and dot-directories, matching `fast-glob` `dot: false`. */
   dot?: boolean;
+  /** Return true to skip a path; gets a posix-style relative path and dir flag. */
+  isIgnored?: (relativePosix: string, isDirectory: boolean) => boolean;
 };
 
 const GLOB_MAGIC = /[*?{}[\]]/;
+
+/** Exact file patterns bypass the walk, so also test their parent directories. */
+function isIgnoredExact(relativePosix: string, isIgnored: FindFilesOptions["isIgnored"]): boolean {
+  if (!isIgnored) return false;
+  const parts = relativePosix.split("/");
+  let prefix = "";
+  for (let i = 0; i < parts.length - 1; i++) {
+    prefix = prefix ? `${prefix}/${parts[i]}` : parts[i];
+    if (isIgnored(prefix, true)) return true;
+  }
+  return isIgnored(relativePosix, false);
+}
 
 function toPosix(relativePath: string): string {
   return relativePath.split(path.sep).join("/");
@@ -108,6 +122,11 @@ function matchesAnyPattern(relativePosix: string, patterns: string[]): boolean {
   return false;
 }
 
+/** Whether a posix-style relative path matches one glob pattern. */
+export function matchesFilePattern(relativePosix: string, pattern: string): boolean {
+  return matchesAnyPattern(relativePosix, [pattern]);
+}
+
 function hasIgnoredSegment(
   absolutePath: string,
   cwd: string,
@@ -130,7 +149,7 @@ function extractIgnoredSegments(ignore: string[]): Set<string> {
 async function walk(
   dir: string,
   cwd: string,
-  options: Required<Pick<FindFilesOptions, "dot">> & { ignore?: string[] },
+  options: Required<Pick<FindFilesOptions, "dot">> & Pick<FindFilesOptions, "ignore" | "isIgnored">,
   ignoredSegments: Set<string>,
   out: string[],
 ): Promise<void> {
@@ -145,15 +164,18 @@ async function walk(
     const absolute = path.join(dir, entry.name);
     if (!options.dot && entry.name.startsWith(".")) continue;
 
+    const relativePosix = toPosix(path.relative(cwd, absolute));
+
     if (entry.isDirectory()) {
       if (ignoredSegments.has(entry.name)) continue;
       if (!options.dot && entry.name.startsWith(".")) continue;
+      if (options.isIgnored?.(relativePosix, true)) continue;
       await walk(absolute, cwd, options, ignoredSegments, out);
     } else if (entry.isFile()) {
       if (ignoredSegments.has(entry.name)) continue;
       if (hasIgnoredSegment(absolute, cwd, ignoredSegments)) continue;
-      const relativePosix = toPosix(path.relative(cwd, absolute));
       if (options.ignore && matchesAnyPattern(relativePosix, options.ignore)) continue;
+      if (options.isIgnored?.(relativePosix, false)) continue;
       out.push(absolute);
     }
   }
@@ -204,12 +226,13 @@ export async function findFiles(
     }
     const relativePosix = toPosix(path.relative(cwd, absolute));
     if (matchesAnyPattern(relativePosix, ignore)) continue;
+    if (isIgnoredExact(relativePosix, options.isIgnored)) continue;
     found.add(absolute);
   }
 
   if (globs.length > 0) {
     const all: string[] = [];
-    await walk(cwd, cwd, { dot, ignore }, ignoredSegments, all);
+    await walk(cwd, cwd, { dot, ignore, isIgnored: options.isIgnored }, ignoredSegments, all);
     for (const absolute of all) {
       const relativePosix = toPosix(path.relative(cwd, absolute));
       if (matchesAnyPattern(relativePosix, globs)) found.add(absolute);

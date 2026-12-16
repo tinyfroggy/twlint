@@ -7,7 +7,7 @@ import { loadDesignSystem } from "./tailwind-design-system.js";
 import { createV3ValidationState } from "./tailwind-v3-state.js";
 import { createState, getDefaultTailwindSettings } from "./tailwind-language-service-api.js";
 import { createClassKind, createV3ClassKind } from "../core/class-kind.js";
-import { readDeclaredColorTokens } from "../core/theme-tokens.js";
+import { readDeclaredTheme } from "../core/theme-tokens.js";
 import { DEFAULT_CLASS_FUNCTIONS } from "../constants.js";
 import { runResolvedRules } from "../rules/run.js";
 import { resolveConfig } from "../rules/config.js";
@@ -22,6 +22,10 @@ import type { TwlinterConfig } from "../rules/config.js";
 /** Project theme context handed to the custom rules. */
 export type ThemeContext = {
   colors: ReadonlySet<string>;
+  /** Pixels per spacing unit from `--spacing`, when the project overrides it. */
+  spacingBase?: number;
+  /** Font-size pixels to `--text-*` token names declared by the project. */
+  fontSizes?: ReadonlyMap<number, string>;
   file?: string;
   resolveColor?: (name: string) => string | null;
   classifyClass?: (className: string) => ClassKind;
@@ -90,12 +94,16 @@ export async function createValidationState(project: TailwindProject) {
     },
   });
 
+  const declared = readDeclaredTheme(dependencyPaths);
+
   return {
     dependencyPaths,
     state,
     designSystem,
     theme: {
-      colors: readDeclaredColorTokens(dependencyPaths),
+      colors: declared.colors,
+      spacingBase: declared.scales.spacingBase,
+      fontSizes: declared.scales.fontSizes,
       file: path.relative(process.cwd(), project.cssEntry),
       classifyClass: createClassKind(designSystem),
       resolveColor: createColorResolver(designSystem),

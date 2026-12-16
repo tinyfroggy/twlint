@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { findFiles } from "./glob.js";
+import { loadGitignore } from "./gitignore.js";
 
 import { DEFAULT_CSS_ENTRY_PATTERNS, DEFAULT_IGNORE_PATTERNS } from "../constants.js";
 
@@ -17,10 +18,12 @@ const PREFERRED_CSS_ENTRY_NAMES = [
 
 export async function resolveCssEntry(rootDir?: string): Promise<string> {
   const cwd = rootDir || process.cwd();
+  const gitignore = await loadGitignore(cwd);
   const candidates = await findFiles(DEFAULT_CSS_ENTRY_PATTERNS, {
     cwd,
     dot: false,
     ignore: DEFAULT_IGNORE_PATTERNS,
+    ...(gitignore ? { isIgnored: gitignore } : {}),
   });
 
   const tailwindEntries: string[] = [];

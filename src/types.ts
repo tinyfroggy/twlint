@@ -1,3 +1,5 @@
+import type { FixChange } from "./core/diff.js";
+
 export type DiagnosticFix = {
   range: [number, number];
   text: string;
@@ -32,6 +34,8 @@ export type LintResult = {
   skippedRules: SkippedRule[];
   /** Rule ids that produced diagnostics. */
   ranRules: string[];
+  /** Files a `--fix` run would change (or did change). */
+  changes?: FixChange[];
 };
 
 export type CandidateInput = {

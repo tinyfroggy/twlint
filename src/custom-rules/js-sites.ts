@@ -362,8 +362,22 @@ export function collectJsClassSites(
   text: string,
   functions: Set<string> = VARIANT_CLASS_FUNCTIONS,
 ): JsClassSite[] {
+  return collectJsClassSitesOrNull(text, functions) ?? [];
+}
+
+/**
+ * Like `collectJsClassSites`, but returns `null` when the file cannot be
+ * parsed. Callers can then tell "valid JS with no class sites" from "not JS,
+ * fall back to text extraction". Files that only hold HTML in template
+ * literals parse cleanly and yield no sites, so their plain CSS classes are
+ * not mistaken for Tailwind classes.
+ */
+export function collectJsClassSitesOrNull(
+  text: string,
+  functions: Set<string> = VARIANT_CLASS_FUNCTIONS,
+): JsClassSite[] | null {
   const program = parseProgram(text);
-  if (!program) return [];
+  if (!program) return null;
 
   const bindings = new Map<string, Node>();
   walk(program, (node) => {
