@@ -527,7 +527,7 @@ Or use the bundled action. It runs a pinned twlinter version by default for
 reproducible results; pass `version: latest` to follow releases:
 
 ```yaml
-- uses: tinyfroggy/twlint@v0.8.0
+- uses: tinyfroggy/twlint@v0.9.0
   with:
     version: latest
 ```
