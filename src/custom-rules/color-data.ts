@@ -173,8 +173,11 @@ export const COLOR_ATTRIBUTES = new Set([
   "stroke",
   "color",
   "stopColor",
+  "stop-color",
   "floodColor",
+  "flood-color",
   "lightingColor",
+  "lighting-color",
 ]);
 
 /** Attribute values that defer to the cascade or to a token. */

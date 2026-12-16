@@ -22,10 +22,17 @@ type CssJudge = (classes: string[]) => (string | null)[];
 
 const knownClassesCache = new WeakMap<object, Set<string>>();
 const cssClassesCache = new WeakMap<object, Set<string>>();
+const knownBucketsCache = new WeakMap<object, Map<string, string[]>>();
+const suggestionCache = new WeakMap<object, Map<string, string | null>>();
+const SUGGESTION_CACHE_LIMIT = 5000;
 
 export type UnknownClassOptions = {
   /** CSS files the project's Tailwind theme imports. */
   dependencyPaths?: Iterable<string>;
+  /** Already-read CSS contents (avoids redundant disk reads). */
+  cssContents?: Map<string, string>;
+  /** Project root used to make diagnostic file paths relative. */
+  rootDir?: string;
   /**
    * Tokens another rule owns, so this rule stays quiet. `no-raw-colors`
    * reports undeclared color tokens with color-specific guidance.
@@ -50,7 +57,7 @@ export function getUnknownClassDiagnostics(
 
   const text = document.getText();
   const diagnostics: Diagnostic[] = [];
-  const cssClasses = getCssDefinedClasses(options.dependencyPaths);
+  const cssClasses = getCssDefinedClasses(options.dependencyPaths, options.cssContents);
   // JS/TS files use the AST resolver so HTML inside template literals is not
   // treated as a Tailwind class list; other files use text extraction.
   const jsSites = isJsFile(filePath)
@@ -83,7 +90,7 @@ export function getUnknownClassDiagnostics(
         isKnownCandidate(judge, parsed.base, parsed.negative);
 
       diagnostics.push({
-        file: path.relative(process.cwd(), filePath),
+        file: path.relative(options.rootDir ?? process.cwd(), filePath),
         line: position.line + 1,
         column: position.character + 1,
         severity: "warning",
@@ -206,7 +213,10 @@ function extractNames(list: unknown): string[] {
  * valid classes even though Tailwind does not generate them. Collect them so
  * they are not reported as unknown.
  */
-function getCssDefinedClasses(dependencyPaths?: Iterable<string>): Set<string> | null {
+function getCssDefinedClasses(
+  dependencyPaths?: Iterable<string>,
+  contents?: Map<string, string>,
+): Set<string> | null {
   if (!dependencyPaths || typeof dependencyPaths !== "object") return null;
 
   const cached = cssClassesCache.get(dependencyPaths);
@@ -218,7 +228,7 @@ function getCssDefinedClasses(dependencyPaths?: Iterable<string>): Set<string> |
 
     let css: string;
     try {
-      css = readFileSync(filePath, "utf8");
+      css = contents?.get(filePath) ?? readFileSync(filePath, "utf8");
     } catch {
       continue;
     }
@@ -242,11 +252,53 @@ function isDefinedInCss(token: string, cssClasses: Set<string> | null): boolean 
   return cssClasses.has(token.slice(prefix.length));
 }
 
+function firstCharBuckets(known: ReadonlySet<string>): Map<string, string[]> {
+  const cached = knownBucketsCache.get(known);
+  if (cached) return cached;
+
+  const buckets = new Map<string, string[]>();
+  for (const candidate of known) {
+    if (candidate.length === 0) continue;
+    const first = candidate[0];
+    let bucket = buckets.get(first);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(first, bucket);
+    }
+    bucket.push(candidate);
+  }
+
+  knownBucketsCache.set(known, buckets);
+  return buckets;
+}
+
+function suggestionsFor(known: ReadonlySet<string>): Map<string, string | null> {
+  const cached = suggestionCache.get(known);
+  if (cached) return cached;
+
+  const cache = new Map<string, string | null>();
+  suggestionCache.set(known, cache);
+  return cache;
+}
+
 /**
  * Nearest known class name for a typo, with the token's variant prefix
  * preserved. Returns `null` when nothing is close enough.
  */
-function nearestClass(token: string, known: Set<string>): string | null {
+export function nearestClass(token: string, known: ReadonlySet<string>): string | null {
+  const cache = suggestionsFor(known);
+  if (cache.has(token)) return cache.get(token) ?? null;
+
+  const suggestion = computeNearestClass(token, known);
+  if (cache.size >= SUGGESTION_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(token, suggestion);
+  return suggestion;
+}
+
+function computeNearestClass(token: string, known: ReadonlySet<string>): string | null {
   const parsed = parseClassName(token);
   const prefix = parsed.variant !== "" ? `${parsed.variant}:` : "";
   const leaf = token.slice(prefix.length);
@@ -254,12 +306,14 @@ function nearestClass(token: string, known: Set<string>): string | null {
 
   const maxDistance = Math.max(1, Math.min(3, Math.floor(leaf.length / 3) + 1));
   const first = leaf[0];
+  if (first === undefined) return null;
+  const bucket = firstCharBuckets(known).get(first);
+  if (!bucket) return null;
 
   let best: string | null = null;
   let bestDistance = maxDistance + 1;
 
-  for (const candidate of known) {
-    if (candidate.length === 0 || candidate[0] !== first) continue;
+  for (const candidate of bucket) {
     if (Math.abs(candidate.length - leaf.length) >= bestDistance) continue;
 
     const distance = boundedEditDistance(leaf, candidate, bestDistance - 1);

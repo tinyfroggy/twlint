@@ -9,28 +9,61 @@ branding:
 inputs:
   version:
     description: >-
-      twlinter version or dist-tag to run. Pinned by default for reproducible
-      results; set to "latest" to always use the newest release.
+      twlinter version or dist-tag to run. Defaults to "latest" so it works as
+      soon as a release is published; pin an exact released version (for
+      example "0.8.0" or the version in package.json once published) for
+      reproducible CI.
     required: false
-    default: "0.9.0"
+    default: "latest"
   args:
-    description: Additional arguments passed to the twlinter CLI
+    description: >-
+      Additional arguments passed to the twlinter CLI. Use a JSON array of
+      strings (e.g. '["--config", "my config.json"]') or one argument per line
+      for exact quoting; a single line also supports quoted arguments.
     required: false
     default: ""
   working-directory:
     description: Directory to run twlinter in, relative to the workspace
     required: false
     default: "."
+  node-version:
+    description: Node.js version used to run twlinter (requires Node 20 or newer)
+    required: false
+    default: "20"
+
+outputs:
+  exit-code:
+    description: twlinter exit code (0 clean, 1 findings, 2 error)
+    value: ${{ steps.twlinter.outputs.exit-code }}
+  status:
+    description: Report status (clean, warnings, findings, empty, error, or unknown)
+    value: ${{ steps.twlinter.outputs.status }}
+  error-count:
+    description: Number of error diagnostics when a machine-readable format is used
+    value: ${{ steps.twlinter.outputs.error-count }}
+  warning-count:
+    description: Number of warning diagnostics when a machine-readable format is used
+    value: ${{ steps.twlinter.outputs.warning-count }}
+  diagnostic-count:
+    description: Total diagnostics when a machine-readable format is used
+    value: ${{ steps.twlinter.outputs.diagnostic-count }}
+  output-file:
+    description: Path to the captured CLI output from this action run
+    value: ${{ steps.twlinter.outputs.output-file }}
 
 runs:
   using: composite
   steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      with:
+        node-version: ${{ inputs.node-version }}
+
     - name: Run twlinter
+      id: twlinter
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         TWLINTER_VERSION: ${{ inputs.version }}
         TWLINTER_ARGS: ${{ inputs.args }}
-      run: |
-        read -r -a twlinter_args <<< "$TWLINTER_ARGS" || true
-        npx --yes "twlinter@$TWLINTER_VERSION" "${twlinter_args[@]}"
+      run: node "$GITHUB_ACTION_PATH/scripts/action-run.mjs"

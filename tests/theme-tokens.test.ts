@@ -83,6 +83,34 @@ describe("readDeclaredColorTokens", () => {
   it("skips non-CSS entries", () => {
     expect(readDeclaredColorTokens(["/tmp/tailwind.config.js"]).size).toBe(0);
   });
+
+  it("keeps scanning past braces and semicolons inside CSS strings, urls, and functions", () => {
+    const file = writeCss(
+      "app.css",
+      [
+        "@theme {",
+        "  --color-a: #111;",
+        '  --font-display: "Weird } name; still string";',
+        "  --background-image: url(data:image/svg+xml;utf8,<svg>{}</svg>);",
+        "  --shadow: var(--tw-shadow, rgb(0 0 0 / 50%));",
+        "  /* comment with } and ; inside */",
+        "  --color-b: oklch(0.6 0.2 250);",
+        "}",
+      ].join("\n"),
+    );
+
+    expect([...readDeclaredColorTokens([file])].sort()).toEqual(["a", "b"]);
+    expect(readDeclaredScaleTokens([file]).spacingBase).toBeUndefined();
+  });
+
+  it("finds color declarations after a string containing braces and semicolons", () => {
+    const file = writeCss(
+      "app.css",
+      '@theme { --font-sans: "Foo } ; bar"; --color-brand: #123456; }',
+    );
+
+    expect([...readDeclaredColorTokens([file])]).toEqual(["brand"]);
+  });
 });
 
 describe("readDeclaredScaleTokens", () => {
@@ -136,6 +164,24 @@ describe("readDeclaredScaleTokens", () => {
     const file = writeCss("app.css", "@theme { --text-brand: 2rem; --text-brand: initial; }");
 
     expect(readDeclaredScaleTokens([file]).fontSizes.size).toBe(0);
+  });
+
+  it("finds scale declarations after strings and nested parentheses", () => {
+    const file = writeCss(
+      "app.css",
+      [
+        "@theme {",
+        '  --font-sans: "Inter; } fallback", ui-sans-serif;',
+        "  --container-test: calc(min(100%, var(--x, 2rem)) + 1px);",
+        "  --spacing: 0.25rem;",
+        "  --text-body: 1rem/1.5;",
+        "}",
+      ].join("\n"),
+    );
+
+    const scales = readDeclaredScaleTokens([file]);
+    expect(scales.spacingBase).toBe(4);
+    expect(scales.fontSizes.get(16)).toBe("body");
   });
 });
 

@@ -2,8 +2,15 @@ import { describe, it, expect } from "vitest";
 import { TextDocument } from "../src/core/text-document.js";
 
 import { RULE_CATALOG, RULE_IDS } from "../src/rules/catalog.js";
-import { configWarnings, configForFile, resolveConfig } from "../src/rules/config.js";
+import {
+  configWarnings,
+  configForFile,
+  resolveConfig,
+  validateConfig,
+  validateRuleOptions,
+} from "../src/rules/config.js";
 import { runRules } from "../src/rules/run.js";
+import { CUSTOM_RULES } from "../src/custom-rules/index.js";
 
 describe("rule catalog", () => {
   it("has unique ids", () => {
@@ -138,6 +145,237 @@ describe("configWarnings", () => {
   });
 });
 
+describe("boolean and option config normalization", () => {
+  it("accepts boolean true as enabling at the catalog/default warn severity", () => {
+    const raw = resolveConfig({
+      rules: {
+        "no-raw-colors": true,
+        "no-inline-styles": true,
+      },
+    });
+    const rawRule = raw.all.find((rule) => rule.meta.id === "no-raw-colors");
+    const offRule = raw.all.find((rule) => rule.meta.id === "no-inline-styles");
+    expect(rawRule?.severity).toBe("warn");
+    expect(rawRule?.explicit).toBe(true);
+    expect(offRule?.severity).toBe("warn");
+    expect(rawRule?.explicit).toBe(true);
+    expect(raw.invalidRules).toEqual([]);
+    expect(configWarnings(raw)).toEqual([]);
+  });
+
+  it("treats false as off and rejects boolean true inside array settings", () => {
+    const off = resolveConfig({ rules: { "no-raw-colors": false } });
+    expect(off.all.find((rule) => rule.meta.id === "no-raw-colors")?.severity).toBe("off");
+    const invalid = resolveConfig({
+      // @ts-expect-error invalid array severity
+      rules: { "no-raw-colors": [true, {}] },
+    });
+    expect(invalid.invalidRules).toContain("no-raw-colors");
+    expect(configWarnings(invalid).join("\n")).toContain("Invalid setting for rule");
+  });
+
+  it("validates no-raw-colors option types", () => {
+    const valid = validateRuleOptions("no-raw-colors", {
+      allow: ["bg-red-100"],
+      deny: ["bg-blue-*"],
+      message: "No {{className}}",
+      scanAllStrings: true,
+      mergeFunctions: ["merge"],
+      variantFunctions: ["variants"],
+      contracts: [{ pattern: "^Badge$", allow: ["bg-*"], deny: ["bg-red-500"], message: "bad" }],
+    });
+    expect(valid.valid).toBe(true);
+    expect(valid.errors).toEqual([]);
+
+    const badAllow = validateRuleOptions("no-raw-colors", { allow: "bg-red-100" });
+    expect(badAllow.valid).toBe(false);
+    expect(badAllow.errors.join(" ")).toContain("options.allow must be an array");
+
+    const badDeny = validateRuleOptions("no-raw-colors", { deny: [123] });
+    expect(badDeny.errors.join(" ")).toContain("options.deny[0] must be a string");
+
+    const badMessage = validateRuleOptions("no-raw-colors", { message: 123 });
+    expect(badMessage.errors.join(" ")).toContain("options.message must be a string");
+
+    const badContracts = validateRuleOptions("no-raw-colors", { contracts: "Badge" });
+    expect(badContracts.errors.join(" ")).toContain("options.contracts must be an array");
+
+    const missingPattern = validateRuleOptions("no-raw-colors", {
+      contracts: [{ allow: ["bg-*"] }],
+    });
+    expect(missingPattern.errors.join(" ")).toContain("options.contracts[0].pattern is required");
+
+    const badContractType = validateRuleOptions("no-raw-colors", {
+      contracts: [{ pattern: "^Badge$", allow: "bg-*" }],
+    });
+    expect(badContractType.errors.join(" ")).toContain(
+      "options.contracts[0].allow must be an array",
+    );
+
+    const badRegex = validateRuleOptions("no-raw-colors", {
+      contracts: [{ pattern: "[" }],
+    });
+    expect(badRegex.errors.join(" ")).toContain("not a valid regular expression");
+
+    const unknownOption = validateRuleOptions("no-raw-colors", { unknown: true });
+    expect(unknownOption.errors.join(" ")).toContain("options.unknown is not a supported option");
+  });
+
+  it("validates class policy option types", () => {
+    expect(
+      validateRuleOptions("no-arbitrary-values", { allow: ["p-*"], deny: [], message: "x" }).valid,
+    ).toBe(true);
+    expect(validateRuleOptions("no-arbitrary-values", { allow: "p-*" }).valid).toBe(false);
+    expect(validateRuleOptions("no-restricted-classes", { deny: [42] }).errors.join(" ")).toContain(
+      "options.deny[0] must be a string",
+    );
+    expect(validateRuleOptions("no-restricted-classes", { message: ["x"] }).valid).toBe(false);
+  });
+
+  it("surfaces invalid rule options through config warnings and drops them from execution", () => {
+    const resolved = resolveConfig({
+      rules: {
+        "no-raw-colors": ["error", { allow: "bg-red-100" }],
+      },
+    });
+    expect(resolved.invalidRules).toContain("no-raw-colors");
+    expect(configWarnings(resolved).join("\n")).toContain(
+      'Invalid options for rule "no-raw-colors"',
+    );
+    const rule = resolved.all.find((entry) => entry.meta.id === "no-raw-colors");
+    expect(rule?.severity).toBe("error");
+    expect(rule?.options).toBeUndefined();
+    expect(rule?.optionErrors?.length).toBeGreaterThan(0);
+  });
+});
+
+describe("config validation and overrides", () => {
+  it("validates files/ignore/overrides types as errors instead of scanning zero files", () => {
+    const validation = validateConfig({
+      // @ts-expect-error deliberately invalid config types
+      files: "src/**",
+      ignore: { pattern: "dist/**" },
+      overrides: [{ files: "src/**" }],
+    });
+    expect(validation.valid).toBe(false);
+    expect(validation.errors.join("\n")).toContain('"files" must be an array of glob patterns');
+    expect(validation.errors.join("\n")).toContain('"ignore" must be an array of glob patterns');
+    expect(validation.errors.join("\n")).toContain("overrides[0].files must be an array");
+    expect(configWarnings(validation).join("\n")).toContain('"files" must be an array');
+  });
+
+  it("rejects unknown top-level properties and malformed cssEntry/extensions", () => {
+    const validation = validateConfig({
+      // @ts-expect-error unknown property
+      typoKey: true,
+      cssEntry: 42,
+      extensions: "tsx",
+    });
+    expect(validation.valid).toBe(false);
+    expect(validation.errors.join("\n")).toContain('unknown property "typoKey"');
+    expect(validation.errors.join("\n")).toContain('"cssEntry" must be a non-empty string');
+    expect(validation.errors.join("\n")).toContain('"extensions" must be an array');
+    expect(validateConfig({ cssEntry: "src/app.css", extensions: ["tsx"] }).valid).toBe(true);
+  });
+
+  it("validates overrides and deduplicates rule warnings once", () => {
+    const resolved = resolveConfig({
+      rules: { "no-raw-colors": "off" },
+      overrides: [
+        {
+          files: ["src/**"],
+          rules: {
+            "no-raw-colors": "loud" as never,
+            "no-raw-colorz": "warn",
+            "no-duplicate-utilities": ["error", { nope: true }],
+          },
+        },
+        {
+          files: ["tests/**"],
+          rules: { "no-raw-colorz": "error" },
+        },
+      ],
+    });
+
+    expect(resolved.unknownRules).toContain("no-raw-colorz");
+    expect(resolved.invalidRules).toEqual(
+      expect.arrayContaining(["no-raw-colors", "no-duplicate-utilities"]),
+    );
+    const unknownWarnings = resolved.warnings.filter((warning) =>
+      warning.includes('Unknown rule "no-raw-colorz"'),
+    );
+    expect(unknownWarnings).toHaveLength(1);
+    expect(resolved.warnings.join("\n")).toContain('Invalid setting for rule "no-raw-colors"');
+    expect(resolved.warnings.join("\n")).toContain(
+      'Invalid options for rule "no-duplicate-utilities"',
+    );
+  });
+
+  it("applies overrides relative to the explicit rootDir, not process.cwd()", () => {
+    const config = {
+      rules: { "no-raw-colors": "off" as const },
+      overrides: [{ files: ["src/**"], rules: { "no-raw-colors": "error" as const } }],
+    };
+    const root = "/tmp/twlinter-project-b";
+    const matched = configForFile(config, `${root}/src/app.tsx`, root);
+    expect(matched?.rules?.["no-raw-colors"]).toBe("error");
+    const unmatched = configForFile(config, `${root}/other/app.tsx`, root);
+    expect(unmatched).toBe(config);
+  });
+
+  it("does not let an invalid override setting silently enable a base-off rule", () => {
+    const config = {
+      rules: { "no-raw-colors": "off" as const },
+      overrides: [
+        {
+          files: ["src/**"],
+          rules: { "no-raw-colors": "loud" as never },
+        },
+      ],
+    };
+    const merged = configForFile(config, "/tmp/project/src/app.tsx", "/tmp/project");
+    expect(merged).toBe(config);
+    expect(resolveConfig(merged).all.find((r) => r.meta.id === "no-raw-colors")?.severity).toBe(
+      "off",
+    );
+  });
+
+  it("drops invalid options in an override while preserving its valid severity", () => {
+    const config = {
+      rules: { "no-raw-colors": "off" as const },
+      overrides: [
+        {
+          files: ["src/**"],
+          rules: {
+            "no-raw-colors": ["error", { allow: "bg-red-100" }] as unknown as ["error", unknown],
+          },
+        },
+      ],
+    };
+    const merged = configForFile(config, "/tmp/project/src/app.tsx", "/tmp/project");
+    const resolved = resolveConfig(merged);
+    const rule = resolved.all.find((r) => r.meta.id === "no-raw-colors");
+    expect(rule?.severity).toBe("error");
+    expect(rule?.options).toBeUndefined();
+    expect(resolved.warnings.join("\n")).toContain('Invalid options for rule "no-raw-colors"');
+  });
+
+  it("surfaces field-path errors for malformed override entries", () => {
+    const validation = validateConfig({
+      overrides: [
+        // @ts-expect-error malformed entry
+        null,
+        // @ts-expect-error missing files
+        { rules: {} },
+        { files: ["src/**"], extra: true },
+      ],
+    });
+    expect(validation.errors.join("\n")).toContain("overrides[0] must be an object");
+    expect(validation.errors.join("\n")).toContain("overrides[1].files must be an array");
+    expect(validation.errors.join("\n")).toContain('unknown property "extra"');
+  });
+});
+
 describe("runRules", () => {
   const document = TextDocument.create("file:///test.tsx", "typescriptreact", 1, "x");
 
@@ -176,37 +414,44 @@ describe("runRules", () => {
     expect(result.diagnostics[0]?.severity).toBe("error");
   });
 
-  it("records throwing rules in skipped instead of swallowing the error", async () => {
+  it("records throwing rules in skipped/failed instead of swallowing the error", async () => {
     const throwingDoc = TextDocument.create(
       "file:///test.tsx",
       "typescriptreact",
       1,
-      '<div className="inline-flex block" />',
+      '<div className="p-4 p-4" />',
     );
-    const brokenDesignSystem = {
-      canonicalizeCandidates: () => {
-        throw new Error("boom in canonicalizeCandidates");
-      },
+    const original = CUSTOM_RULES["no-duplicate-utilities"]!;
+    CUSTOM_RULES["no-duplicate-utilities"] = () => {
+      throw new Error("boom in custom rule");
     };
+    try {
+      const result = await runRules(
+        {
+          file: "/test.tsx",
+          text: throwingDoc.getText(),
+          document: throwingDoc,
+          state: { v4: true },
+          designSystem: undefined,
+          tailwindVersion: 4,
+        },
+        { rules: { "no-duplicate-utilities": "error" } },
+      );
 
-    const result = await runRules(
-      {
-        file: "/test.tsx",
-        text: throwingDoc.getText(),
-        document: throwingDoc,
-        state: { v4: true, designSystem: brokenDesignSystem },
-        designSystem: brokenDesignSystem,
-        tailwindVersion: 4,
-      },
-      { rules: { "shorthand-classes": "warn" } },
-    );
-
-    expect(result.ran).not.toContain("shorthand-classes");
-    expect(result.skipped).toContainEqual({
-      id: "shorthand-classes",
-      severity: "warn",
-      reason: "rule threw: boom in canonicalizeCandidates",
-    });
+      expect(result.ran).not.toContain("no-duplicate-utilities");
+      expect(result.skipped).toContainEqual({
+        id: "no-duplicate-utilities",
+        severity: "error",
+        reason: "rule threw: boom in custom rule",
+      });
+      expect(result.failedRules).toContainEqual({
+        id: "no-duplicate-utilities",
+        severity: "error",
+        message: "boom in custom rule",
+      });
+    } finally {
+      CUSTOM_RULES["no-duplicate-utilities"] = original;
+    }
   });
 
   it("skips v4-only rules on Tailwind v3 projects", async () => {

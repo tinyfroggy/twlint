@@ -49,7 +49,7 @@ describe("no-raw-colors in the CLI pipeline", () => {
   it("reads the project's declared theme colors", () => {
     expect(validation.theme?.colors.has("primary")).toBe(true);
     expect(validation.theme?.colors.has("red-500")).toBe(true);
-    expect(validation.theme?.file).toBe(path.relative(process.cwd(), cssEntry));
+    expect(validation.theme?.file).toBe(path.relative(root, cssEntry));
   });
 
   it("reports raw palette colors and allows declared tokens", async () => {

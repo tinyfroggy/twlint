@@ -2,8 +2,11 @@ import { describe, it, expect } from "vitest";
 
 import {
   colorDistance,
+  isValidCssColor,
+  isValidTailwindColorValue,
   nearestColorTokens,
   parseColor,
+  parseTailwindColorValue,
   roleOf,
   isNamedColor,
 } from "../src/custom-rules/color-values.js";
@@ -35,6 +38,40 @@ describe("parseColor", () => {
     expect(parseColor("currentColor")).toBeNull();
     expect(parseColor("color-mix(in oklab, red, blue)")).toBeNull();
     expect(parseColor("")).toBeNull();
+  });
+
+  it("never throws on prototype keys and invalid hex lengths", () => {
+    for (const key of [
+      "constructor",
+      "__proto__",
+      "toString",
+      "hasOwnProperty",
+      "valueOf",
+      "prototype",
+      "then",
+    ]) {
+      expect(() => parseColor(key)).not.toThrow();
+      expect(parseColor(key)).toBeNull();
+      expect(isValidCssColor(key)).toBe(false);
+      expect(isNamedColor(key)).toBe(false);
+    }
+
+    for (const hex of ["#", "#1", "#12", "#12345", "#1234567", "#123456789", "#ggg", "#1234g"]) {
+      expect(parseColor(hex)).toBeNull();
+      expect(isValidCssColor(hex)).toBe(false);
+    }
+  });
+
+  it("validates CSS and Tailwind arbitrary color literals", () => {
+    expect(isValidCssColor("#abc")).toBe(true);
+    expect(isValidCssColor("rgb(255, 0, 0)")).toBe(true);
+    expect(isValidCssColor("rgb(255,0,0")).toBe(false);
+    expect(isValidTailwindColorValue("#121212")).toBe(true);
+    expect(isValidTailwindColorValue("#12345")).toBe(false);
+    expect(isValidTailwindColorValue("rgb(255_0_0)")).toBe(true);
+    expect(isValidTailwindColorValue("oklch(0.7_0.1_200)")).toBe(true);
+    expect(isValidTailwindColorValue("var(--color-primary)")).toBe(false);
+    expect(parseTailwindColorValue("rgb(255_0_0)")).toEqual(parseColor("rgb(255, 0, 0)"));
   });
 });
 
@@ -68,6 +105,17 @@ describe("nearestColorTokens", () => {
 
   it("returns nothing for a far color", () => {
     expect(nearestColorTokens(parseColor("#00ff00")!, tokens, "surface")).toEqual([]);
+  });
+
+  it("orders equal-value token names deterministically by code point", () => {
+    const same = parseColor("#123456")!;
+    const names = new Map([
+      ["zeta", same],
+      ["alpha", same],
+      ["beta", same],
+    ]);
+
+    expect(nearestColorTokens(same, names, "surface", 3)).toEqual(["alpha"]);
   });
 });
 

@@ -11,7 +11,10 @@ const COLOR_DECLARATION_RE = /^\s*--color-([\w-]+|\*)\s*:\s*([\s\S]+?)\s*$/;
  * in `node_modules/tailwindcss/theme.css`, so counting it would let every raw
  * palette color pass.
  */
-export function readDeclaredColorTokens(dependencyPaths: Iterable<string>): Set<string> {
+export function readDeclaredColorTokens(
+  dependencyPaths: Iterable<string>,
+  contents?: Map<string, string>,
+): Set<string> {
   const tokens = new Set<string>();
 
   for (const filePath of dependencyPaths) {
@@ -20,7 +23,7 @@ export function readDeclaredColorTokens(dependencyPaths: Iterable<string>): Set<
 
     let css: string;
     try {
-      css = readFileSync(filePath, "utf8");
+      css = contents?.get(filePath) ?? readFileSync(filePath, "utf8");
     } catch {
       continue;
     }
@@ -39,14 +42,76 @@ function applyColorDeclarations(css: string, tokens: Set<string>): void {
   walkThemeDeclarations(css, (statement) => recordColorDeclaration(statement, tokens));
 }
 
+/** Remove CSS comments, leaving quoted strings (which may contain `/*`) intact. */
+function stripCssComments(css: string): string {
+  let out = "";
+  let start = 0;
+
+  for (let i = 0; i < css.length; i++) {
+    const char = css[i];
+    if (char === '"' || char === "'") {
+      i = skipCssString(css, i) - 1;
+      continue;
+    }
+    if (char === "/" && css[i + 1] === "*") {
+      out += css.slice(start, i);
+      i += 2;
+      while (i < css.length && !(css[i] === "*" && css[i + 1] === "/")) i++;
+      i++;
+      start = i + 1;
+    }
+  }
+
+  return out + css.slice(start);
+}
+
+/** Index just past the CSS string starting at `start`. */
+function skipCssString(css: string, start: number): number {
+  const quote = css[start];
+  let i = start + 1;
+  while (i < css.length) {
+    if (css[i] === "\\") {
+      i += 2;
+      continue;
+    }
+    if (css[i] === quote) return i + 1;
+    i++;
+  }
+  return css.length;
+}
+
 /** Walk each declaration inside an `@theme` block, in source order. */
 function walkThemeDeclarations(css: string, visit: (statement: string) => void): void {
-  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const stripped = stripCssComments(css);
   const themeStack: boolean[] = [];
   let statementStart = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
 
   for (let i = 0; i < stripped.length; i++) {
     const char = stripped[i];
+
+    if (char === '"' || char === "'") {
+      i = skipCssString(stripped, i) - 1;
+      continue;
+    }
+    if (char === "(") {
+      parenDepth++;
+      continue;
+    }
+    if (char === ")") {
+      if (parenDepth > 0) parenDepth--;
+      continue;
+    }
+    if (char === "[") {
+      bracketDepth++;
+      continue;
+    }
+    if (char === "]") {
+      if (bracketDepth > 0) bracketDepth--;
+      continue;
+    }
+    if (parenDepth > 0 || bracketDepth > 0) continue;
 
     if (char === "{") {
       const prelude = stripped.slice(statementStart, i).trim();
@@ -112,7 +177,10 @@ function lengthToPixels(value: string): number | null {
  * are ignored for the same reason as colors: Tailwind ships them, so reading
  * them would only restate the built-in scale.
  */
-export function readDeclaredScaleTokens(dependencyPaths: Iterable<string>): ThemeScaleTokens {
+export function readDeclaredScaleTokens(
+  dependencyPaths: Iterable<string>,
+  contents?: Map<string, string>,
+): ThemeScaleTokens {
   const scales: ThemeScaleTokens = { fontSizes: new Map() };
 
   for (const filePath of dependencyPaths) {
@@ -121,7 +189,7 @@ export function readDeclaredScaleTokens(dependencyPaths: Iterable<string>): Them
 
     let css: string;
     try {
-      css = readFileSync(filePath, "utf8");
+      css = contents?.get(filePath) ?? readFileSync(filePath, "utf8");
     } catch {
       continue;
     }
@@ -171,7 +239,10 @@ function recordScaleDeclaration(statement: string, scales: ThemeScaleTokens): vo
  * Read every theme token the custom rules compare against in one pass:
  * color names plus the spacing and font-size scales.
  */
-export function readDeclaredTheme(dependencyPaths: Iterable<string>): {
+export function readDeclaredTheme(
+  dependencyPaths: Iterable<string>,
+  contents?: Map<string, string>,
+): {
   colors: Set<string>;
   scales: ThemeScaleTokens;
 } {
@@ -184,7 +255,7 @@ export function readDeclaredTheme(dependencyPaths: Iterable<string>): {
 
     let css: string;
     try {
-      css = readFileSync(filePath, "utf8");
+      css = contents?.get(filePath) ?? readFileSync(filePath, "utf8");
     } catch {
       continue;
     }

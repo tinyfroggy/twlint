@@ -66,7 +66,16 @@ describe("unifiedDiff", () => {
     const diff = unifiedDiff("one\ntwo\nthree", "one\nTWO\nthree", "a/x.ts", "b/x.ts");
 
     expect(diff).toBe(
-      ["--- a/x.ts", "+++ b/x.ts", "@@ -1,3 +1,3 @@", " one", "-two", "+TWO", " three"].join("\n"),
+      [
+        "--- a/x.ts",
+        "+++ b/x.ts",
+        "@@ -1,3 +1,3 @@",
+        " one",
+        "-two",
+        "+TWO",
+        " three",
+        "\\ No newline at end of file",
+      ].join("\n"),
     );
   });
 
@@ -81,5 +90,54 @@ describe("unifiedDiff", () => {
     expect(diff).toContain(" line 13");
     expect(diff).not.toContain("line 0");
     expect(diff).not.toContain("line 19");
+  });
+
+  it("does not count a trailing newline as an extra line", () => {
+    expect(unifiedDiff("a\n", "b\n", "a/x", "b/x")).toBe(
+      ["--- a/x", "+++ b/x", "@@ -1,1 +1,1 @@", "-a", "+b"].join("\n"),
+    );
+  });
+
+  it("emits correct headers for empty to content and content to empty", () => {
+    expect(unifiedDiff("", "a\nb\n", "a/x", "b/x")).toBe(
+      ["--- a/x", "+++ b/x", "@@ -0,0 +1,2 @@", "+a", "+b"].join("\n"),
+    );
+    expect(unifiedDiff("a\nb", "", "a/x", "b/x")).toBe(
+      ["--- a/x", "+++ b/x", "@@ -1,2 +0,0 @@", "-a", "-b", "\\ No newline at end of file"].join(
+        "\n",
+      ),
+    );
+    expect(unifiedDiff("", "", "a/x", "b/x")).toBeNull();
+  });
+
+  it("marks lines without a final newline", () => {
+    expect(unifiedDiff("a", "b", "a/x", "b/x")).toBe(
+      [
+        "--- a/x",
+        "+++ b/x",
+        "@@ -1,1 +1,1 @@",
+        "-a",
+        "\\ No newline at end of file",
+        "+b",
+        "\\ No newline at end of file",
+      ].join("\n"),
+    );
+    expect(unifiedDiff("a", "a\n", "a/x", "b/x")).toBe(
+      ["--- a/x", "+++ b/x", "@@ -1,1 +1,1 @@", "-a", "\\ No newline at end of file", "+a"].join(
+        "\n",
+      ),
+    );
+  });
+
+  it("preserves CR bytes when diffing CRLF files", () => {
+    expect(unifiedDiff("a\r\nb\r\n", "a\r\nB\r\n", "a/x", "b/x")).toBe(
+      ["--- a/x", "+++ b/x", "@@ -1,2 +1,2 @@", " a\r", "-b\r", "+B\r"].join("\n"),
+    );
+  });
+
+  it("does not add phantom trailing context for an empty final line", () => {
+    expect(unifiedDiff("a\n\n", "b\n\n", "a/x", "b/x")).toBe(
+      ["--- a/x", "+++ b/x", "@@ -1,2 +1,2 @@", "-a", "+b", " "].join("\n"),
+    );
   });
 });
