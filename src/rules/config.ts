@@ -1,4 +1,6 @@
 import { RULE_CATALOG, RULE_BY_ID, RULE_IDS } from "./catalog.js";
+import { matchesFilePattern } from "../discovery/glob.js";
+import path from "node:path";
 
 import type { RuleDefaultSeverity, RuleMeta } from "./catalog.js";
 
@@ -9,13 +11,23 @@ export type RuleSetting = RuleSeverity | boolean | [RuleSeverity, unknown];
 
 export type TwlinterRulesConfig = Record<string, RuleSetting>;
 
+/** Rule overrides scoped to files matching any of `files`. */
+export type TwlinterOverride = {
+  files: string[];
+  rules?: TwlinterRulesConfig;
+};
+
 /** The user-facing config shape, shared by the CLI and the plugin. */
 export type TwlinterConfig = {
+  /** Optional JSON Schema URL; ignored at runtime. */
+  $schema?: string;
   rules?: TwlinterRulesConfig;
   /** Extra glob(s) to ignore, relative to the project root. */
   ignore?: string[];
   /** Restrict the scan to these glob(s). */
   files?: string[];
+  /** Per-glob rule overrides, applied in order over `rules`. */
+  overrides?: TwlinterOverride[];
 };
 
 export type ResolvedRule = {
@@ -114,6 +126,41 @@ export function resolveConfig(config?: TwlinterConfig | null): ResolvedConfig {
 
 export function isSeverity(value: unknown): value is RuleSeverity {
   return value === "off" || value === "warn" || value === "error";
+}
+
+/**
+ * The config that applies to one file: the base rules with every matching
+ * `overrides` entry merged on top, in declaration order. Returns the config
+ * unchanged when nothing matches, so the common path allocates nothing.
+ */
+export function configForFile(
+  config: TwlinterConfig | undefined,
+  file: string,
+): TwlinterConfig | undefined {
+  const overrides = config?.overrides;
+  if (!config || !Array.isArray(overrides) || overrides.length === 0) return config;
+
+  const relative = path
+    .relative(process.cwd(), path.resolve(process.cwd(), file))
+    .split(path.sep)
+    .join("/");
+
+  let matched: TwlinterRulesConfig | undefined;
+  for (const override of overrides) {
+    if (typeof override !== "object" || override === null) continue;
+    if (!Array.isArray(override.files)) continue;
+    if (
+      !override.files.some(
+        (pattern) => typeof pattern === "string" && matchesFilePattern(relative, pattern),
+      )
+    ) {
+      continue;
+    }
+    matched = { ...matched, ...override.rules };
+  }
+
+  if (!matched) return config;
+  return { ...config, rules: { ...config.rules, ...matched } };
 }
 
 /**

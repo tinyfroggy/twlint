@@ -108,7 +108,7 @@ and in CI, not just on the command line. See
 
 | Check | Tailwind v3 | Tailwind v4 |
 | --- | :---: | :---: |
-| Custom rules (11) | ✅ | ✅ |
+| Custom rules (22) | ✅ | ✅ |
 | `no-unknown-classes` | ✅ | ✅ |
 | `cssConflict` | ✅ | ✅ |
 | `suggestCanonicalClasses` | ✅ | ✅ |
@@ -170,11 +170,20 @@ npx twlinter@latest --fix
 | `twlinter` | Scan and print the report. |
 | `twlinter --json` | Same report as JSON. |
 | `twlinter --fix` | Apply machine-applicable fixes, then re-scan. |
+| `twlinter --dry-run` | Show the fixes as a diff without writing any file (`--diff` is an alias). |
+| `twlinter --format github` | Print GitHub Actions annotations instead of the terminal report. |
+| `twlinter --quiet` | Only report errors; warnings are hidden and do not fail the run. |
+| `twlinter --max-warnings <n>` | Fail when more than `n` warnings are reported (`-1` allows any). |
 | `twlinter --doctor` | Report the detected project and which rules can run. |
 | `twlinter --explain` | After a scan, list rules that ran, were off, or were skipped. |
 | `twlinter --rules` | List every rule, its capability, and default severity. |
 | `twlinter --config <path>` | Use a specific config file. |
 | `twlinter --no-config` | Ignore any config file and use rule defaults. |
+
+`--dry-run` computes the same fixes as `--fix` and prints them as a unified
+diff, so you can review a cleanup before applying it. By default twlinter exits
+with code `1` for any finding; `--max-warnings <n>` switches warnings to
+ESLint's threshold, and `--quiet` hides warnings entirely.
 
 `--doctor` is the "what's missing" view: it prints the Tailwind version and CSS
 entry, how many theme colors were read, and a per-rule status — `active`, `off`,
@@ -223,6 +232,39 @@ disable one. The same ids are used by the [plugin](#oxlint-and-eslint-plugin),
 so `"no-magic-spacing": "off"` and `"twlinter/no-magic-spacing": "off"` mean the
 same thing.
 
+Editor autocomplete comes from the bundled schema:
+
+```json
+{
+  "$schema": "./node_modules/twlinter/twlinter.schema.json",
+  "rules": { "no-raw-colors": "error" }
+}
+```
+
+Different parts of a project can use different rules with `overrides`. Every
+matching entry is merged over `rules`, in declaration order:
+
+```json
+{
+  "rules": { "no-raw-colors": "warn" },
+  "overrides": [
+    { "files": ["**/*.test.tsx"], "rules": { "no-raw-colors": "off" } },
+    { "files": ["src/legacy/**"], "rules": { "no-restricted-classes": ["error", { "deny": ["bg-red-*"] }] } }
+  ]
+}
+```
+
+To silence one finding without touching the config, use an inline comment. The
+directives are `twlint-disable`, `twlint-enable`, `twlint-disable-line`, and
+`twlint-disable-next-line`; omit rule ids to cover every rule:
+
+```tsx
+// twlint-disable-next-line no-raw-colors
+<div className="bg-[#fafafa]" />
+
+<div className="p-[13px]" /> {/* twlint-disable-line no-magic-spacing */}
+```
+
 A rule id that does not exist (usually a typo) is reported with a suggestion on
 stderr, and an invalid severity is called out instead of being ignored:
 
@@ -255,6 +297,17 @@ reach where it can run the CLI as a subprocess (see the
 | `detect-conflicts-in-template-literals` | The same utility across parts of a template literal. |
 | `prefer-design-tokens` | Raw hex colors such as `bg-[#121212]` instead of a theme token. |
 | `no-raw-colors` | Raw Tailwind palette colors such as `bg-pink-500` or `fill="#ec4899"` instead of a theme token. |
+| `no-deprecated-classes` | Utilities removed in Tailwind v4 such as `shadow`, `rounded`, or `flex-grow-0`, with a fix. |
+| `prefer-shorthand-spacing` | Collapsible pairs such as `px-4 py-4` → `p-4`, `w-4 h-4` → `size-4`. |
+| `prefer-slash-opacity` | Removed `bg-opacity-50` utilities → `bg-black/50`. |
+| `require-static-classes` | Class lists built by concatenation or interpolation, which Tailwind cannot see. |
+| `no-arbitrary-values` | Arbitrary values such as `p-[13px]`, unless allowed by policy. |
+| `prefer-logical-properties` | Physical directions such as `ml-4` or `text-left` where `ms-4`/`text-start` would support RTL. |
+| `no-inline-styles` | Inline `style` attributes instead of Tailwind utilities. |
+| `no-unnecessary-whitespace` | Repeated, trailing, or indentation whitespace inside class lists. |
+| `enforce-important-position` | `!p-4` on v4 (or `p-4!` on v3) instead of the other position. |
+| `enforce-variable-syntax` | `bg-[var(--brand)]` instead of the v4 `bg-(--brand)` shorthand. |
+| `no-restricted-classes` | Classes matched by the project's `deny` policy. |
 
 ### Language-service rules
 
@@ -275,6 +328,9 @@ The CLI also runs Tailwind's language service, which needs the design system:
 See the [compatibility table](#compatibility) for the summary.
 
 - **Every custom rule** runs on Tailwind v3 and v4.
+- `no-deprecated-classes`, `prefer-slash-opacity`, and `enforce-variable-syntax`
+  describe v4 changes, so they report nothing on v3. `prefer-shorthand-spacing`
+  skips the v4-only `size-*` shorthand on v3.
 - `suggestCanonicalClasses`, `cssConflict`, `usedBlocklistedClass`, and
   `no-unknown-classes` run on both v3 and v4.
 - `shorthand-classes` relies on the v4 design system and is skipped on v3.
@@ -288,12 +344,15 @@ See the [compatibility table](#compatibility) for the summary.
 `tw`). It accepts Tailwind
 utilities, `@utility` names, and plain class selectors from the theme's CSS
 import graph, and reports anything else with a spelling suggestion when one is
-close.
+close. Rules that can rewrite a class use the same extraction for JS/TS files,
+and commented-out markup is never linted.
 
 ### Theme awareness
 
 The CLI reads the project's declared `--color-*` tokens and passes them to
-`no-raw-colors`.
+`no-raw-colors`. It also reads `--spacing` and `--text-*`, so spacing and
+font-size suggestions follow the project's own scale instead of assuming a 4px
+unit and Tailwind's default sizes.
 
 - A palette color the theme overrides is allowed, and the message can name the
   project's colors.
@@ -305,6 +364,20 @@ The CLI reads the project's declared `--color-*` tokens and passes them to
   utilities.
 - The [plugin](#oxlint-and-eslint-plugin) has no project context, so it checks
   the built-in palette only.
+
+`no-arbitrary-values` and `no-restricted-classes` share a class policy:
+`allow`/`deny` glob patterns and a custom `message` with `{{className}}` and
+`{{file}}`. `no-restricted-classes` is off by default, as is
+`no-arbitrary-values`; enable them per project:
+
+```json
+{
+  "rules": {
+    "no-arbitrary-values": ["error", { "allow": ["grid-cols-[*]"] }],
+    "no-restricted-classes": ["error", { "deny": ["bg-red-*"] }]
+  }
+}
+```
 
 ## Oxlint and ESLint plugin
 
@@ -426,6 +499,13 @@ Run the CLI in a workflow. It exits with code `1` when it finds issues:
 - run: npx twlinter@latest
 ```
 
+`--format github` turns each finding into a workflow annotation on the pull
+request, and `--max-warnings` lets a branch tolerate a known warning budget:
+
+```yaml
+- run: npx twlinter@latest --format github --max-warnings 0
+```
+
 Or use the bundled action. It runs a pinned twlinter version by default for
 reproducible results; pass `version: latest` to follow releases:
 
@@ -457,6 +537,10 @@ twlinter stands on other people's work.
   (`@tailwindcss/language-service`).
 - `no-raw-colors` and `no-unknown-classes` are inspired by
   [@shadcn/lint](https://github.com/shadcn-ui/lint).
+- The v4 migration rules and policy options are inspired by
+  [eslint-plugin-better-tailwindcss](https://github.com/schoero/eslint-plugin-better-tailwindcss),
+  [oxlint-tailwindcss](https://github.com/sergioazoc/oxlint-tailwindcss), and
+  [tailwind-lint](https://github.com/ph1p/tailwind-lint).
 - The idea of a deterministic, agent-first, zero-config linter is inspired by
   [React Doctor](https://github.com/millionco/react-doctor).
 

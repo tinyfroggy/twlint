@@ -2,17 +2,21 @@ import { readFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { Worker } from "node:worker_threads";
 import os from "node:os";
+import path from "node:path";
 
 import {
   createValidationState,
   validateCandidateWithResult,
 } from "../adapters/tailwind-language-service.js";
-import { applyFixes } from "./apply-fixes.js";
+import { applyFixes, computeFixes } from "./apply-fixes.js";
+import { filterSuppressed } from "./suppressions.js";
 import { mightContainTailwindClasses } from "../discovery/file-relevance.js";
 import { resolveTailwindProject } from "../discovery/resolve-tailwind-project.js";
 import { resolveProjectInputFiles } from "../discovery/resolve-inputs.js";
+import { configForFile } from "../rules/config.js";
 
 import type { TailwindProject } from "../discovery/resolve-tailwind-project.js";
+import type { FixChange } from "./diff.js";
 import type { CandidateInput, Diagnostic, LintResult, SkippedRule } from "../types.js";
 import type { TwlinterConfig } from "../rules/config.js";
 import { MAX_FILE_SIZE_BYTES } from "../constants.js";
@@ -20,6 +24,8 @@ import { MAX_FILE_SIZE_BYTES } from "../constants.js";
 export type LintOptions = {
   /** Apply machine-applicable fixes and re-scan. */
   fix?: boolean;
+  /** Compute fixes and report them without writing to disk. */
+  dryRun?: boolean;
   /** Rule configuration (on/off, severity, options). */
   config?: TwlinterConfig;
 };
@@ -50,11 +56,27 @@ export async function lintProject(options: LintOptions = {}): Promise<LintResult
   const project = await resolveTailwindProject(rootDir);
   let candidates = await collectCandidateInputs(entries);
   let scan = await validateCandidates(project, candidates, config);
+  let changes: FixChange[] | undefined;
 
-  if (options.fix && (await applyFixes(scan.diagnostics)) > 0) {
-    candidates = await collectCandidateInputs(entries);
-    scan = await validateCandidates(project, candidates, config);
+  if (options.fix || options.dryRun) {
+    changes = await computeFixes(scan.diagnostics);
+    if (changes.length > 0) {
+      if (!options.dryRun) await applyFixes(scan.diagnostics);
+
+      // Re-scan the fixed contents, including a dry run, so the report matches
+      // what the code would look like after `--fix`.
+      const updated = new Map(
+        changes.map((change) => [path.resolve(change.file), change.result] as const),
+      );
+      candidates = candidates.map((candidate) => {
+        const next = updated.get(path.resolve(candidate.file));
+        return next === undefined ? candidate : { ...candidate, text: next };
+      });
+      scan = await validateCandidates(project, candidates, config);
+    }
   }
+
+  if (!options.fix && !options.dryRun) changes = undefined;
 
   scan.diagnostics.sort((a, b) => {
     return a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column;
@@ -67,6 +89,7 @@ export async function lintProject(options: LintOptions = {}): Promise<LintResult
     diagnostics: scan.diagnostics,
     skippedRules: scan.skipped,
     ranRules: scan.ran,
+    ...(changes && changes.length > 0 ? { changes } : {}),
   };
 }
 
@@ -95,9 +118,9 @@ async function validateCandidates(
           candidate,
           dependencyPaths,
           theme,
-          config,
+          configForFile(config, candidate.file),
         );
-        diagnostics.push(...result.diagnostics);
+        diagnostics.push(...filterSuppressed(result.diagnostics, candidate.text));
         for (const id of result.ran) ran.add(id);
         for (const rule of result.skipped) {
           if (!skipped.has(rule.id)) skipped.set(rule.id, rule);

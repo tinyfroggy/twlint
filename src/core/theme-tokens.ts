@@ -36,6 +36,11 @@ export function readDeclaredColorTokens(dependencyPaths: Iterable<string>): Set<
  * in source order so `initial` resets work like the CSS cascade.
  */
 function applyColorDeclarations(css: string, tokens: Set<string>): void {
+  walkThemeDeclarations(css, (statement) => recordColorDeclaration(statement, tokens));
+}
+
+/** Walk each declaration inside an `@theme` block, in source order. */
+function walkThemeDeclarations(css: string, visit: (statement: string) => void): void {
   const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const themeStack: boolean[] = [];
   let statementStart = 0;
@@ -53,7 +58,7 @@ function applyColorDeclarations(css: string, tokens: Set<string>): void {
 
     if (char === "}" || char === ";") {
       if (themeStack.at(-1) ?? false) {
-        recordColorDeclaration(stripped.slice(statementStart, i), tokens);
+        visit(stripped.slice(statementStart, i));
       }
       if (char === "}") themeStack.pop();
       statementStart = i + 1;
@@ -78,6 +83,117 @@ function recordColorDeclaration(statement: string, tokens: Set<string>): void {
   } else {
     tokens.add(name);
   }
+}
+
+/**
+ * Non-color theme scales that rules compare arbitrary values against, read from
+ * the project's own `@theme` blocks.
+ */
+export type ThemeScaleTokens = {
+  /** Pixels per spacing unit, from `--spacing` (Tailwind's default is 4px). */
+  spacingBase?: number;
+  /** Font-size pixels mapped to their `--text-*` token name. */
+  fontSizes: Map<number, string>;
+};
+
+const SCALE_DECLARATION_RE = /^\s*--([\w-]+)\s*:\s*([\s\S]+?)\s*$/;
+const LENGTH_RE = /^(\d+(?:\.\d+)?)(px|rem)$/;
+
+/** Convert a CSS length to pixels, or `null` for anything else. */
+function lengthToPixels(value: string): number | null {
+  const match = LENGTH_RE.exec(value.trim());
+  if (!match) return null;
+  const amount = Number(match[1]);
+  return match[2] === "rem" ? amount * 16 : amount;
+}
+
+/**
+ * Read `--spacing` and `--text-*` from the project's own CSS. Package defaults
+ * are ignored for the same reason as colors: Tailwind ships them, so reading
+ * them would only restate the built-in scale.
+ */
+export function readDeclaredScaleTokens(dependencyPaths: Iterable<string>): ThemeScaleTokens {
+  const scales: ThemeScaleTokens = { fontSizes: new Map() };
+
+  for (const filePath of dependencyPaths) {
+    if (!filePath.endsWith(".css")) continue;
+    if (filePath.includes(NODE_MODULES_SEGMENT)) continue;
+
+    let css: string;
+    try {
+      css = readFileSync(filePath, "utf8");
+    } catch {
+      continue;
+    }
+
+    walkThemeDeclarations(css, (statement) => recordScaleDeclaration(statement, scales));
+  }
+
+  return scales;
+}
+
+function recordScaleDeclaration(statement: string, scales: ThemeScaleTokens): void {
+  const match = SCALE_DECLARATION_RE.exec(statement);
+  if (!match) return;
+
+  const name = match[1];
+  const rawValue = match[2].trim();
+  const reset = rawValue === "initial";
+
+  if (name === "spacing") {
+    if (reset) {
+      delete scales.spacingBase;
+      return;
+    }
+    const pixels = lengthToPixels(rawValue);
+    if (pixels !== null && pixels > 0) scales.spacingBase = pixels;
+    return;
+  }
+
+  if (!name.startsWith("text-")) return;
+  const token = name.slice("text-".length);
+  if (!token) return;
+
+  if (reset) {
+    for (const [pixels, existing] of scales.fontSizes) {
+      if (existing === token) scales.fontSizes.delete(pixels);
+    }
+    return;
+  }
+
+  // `--text-sm: 0.875rem/1.25rem` pairs a size with a line height.
+  const size = rawValue.split("/")[0] ?? rawValue;
+  const pixels = lengthToPixels(size);
+  if (pixels !== null) scales.fontSizes.set(pixels, token);
+}
+
+/**
+ * Read every theme token the custom rules compare against in one pass:
+ * color names plus the spacing and font-size scales.
+ */
+export function readDeclaredTheme(dependencyPaths: Iterable<string>): {
+  colors: Set<string>;
+  scales: ThemeScaleTokens;
+} {
+  const colors = new Set<string>();
+  const scales: ThemeScaleTokens = { fontSizes: new Map() };
+
+  for (const filePath of dependencyPaths) {
+    if (!filePath.endsWith(".css")) continue;
+    if (filePath.includes(NODE_MODULES_SEGMENT)) continue;
+
+    let css: string;
+    try {
+      css = readFileSync(filePath, "utf8");
+    } catch {
+      continue;
+    }
+
+    applyColorDeclarations(css, colors);
+    walkThemeDeclarations(css, (statement) => recordScaleDeclaration(statement, scales));
+  }
+
+  return { colors, scales };
 }
 
 /**

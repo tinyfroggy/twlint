@@ -108,6 +108,11 @@ function matchesAnyPattern(relativePosix: string, patterns: string[]): boolean {
   return false;
 }
 
+/** Whether a posix-style relative path matches one glob pattern. */
+export function matchesFilePattern(relativePosix: string, pattern: string): boolean {
+  return matchesAnyPattern(relativePosix, [pattern]);
+}
+
 function hasIgnoredSegment(
   absolutePath: string,
   cwd: string,

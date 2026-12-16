@@ -77,19 +77,105 @@ const CLASS_PATTERNS = [
   /@apply\s+([^;]+)/g,
 ];
 
+/**
+ * Replace comment contents with spaces, preserving offsets and newlines, so
+ * the text extractors never lint commented-out markup. Strings are kept
+ * intact, so `url("https://...")` and `className="// not a comment"` survive.
+ */
+export function stripComments(text: string): string {
+  let out = "";
+  let i = 0;
+
+  while (i < text.length) {
+    const char = text[i];
+
+    if (char === "/" && text[i + 1] === "/") {
+      const start = i;
+      i += 2;
+      while (i < text.length && text[i] !== "\n") i++;
+      out += " ".repeat(i - start);
+      continue;
+    }
+
+    if (char === "/" && text[i + 1] === "*") {
+      const start = i;
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;
+      i = Math.min(i + 2, text.length);
+      out += text.slice(start, i).replace(/[^\n]/g, " ");
+      continue;
+    }
+
+    if (char === "<" && text.startsWith("<!--", i)) {
+      const start = i;
+      i += 4;
+      while (i < text.length && !text.startsWith("-->", i)) i++;
+      i = Math.min(i + 3, text.length);
+      out += text.slice(start, i).replace(/[^\n]/g, " ");
+      continue;
+    }
+
+    if (char === '"' || char === "'" || char === "`") {
+      out += char;
+      i++;
+      while (i < text.length) {
+        if (text[i] === "\\") {
+          out += text.slice(i, i + 2);
+          i += 2;
+          continue;
+        }
+        out += text[i];
+        i++;
+        if (text[i - 1] === char) break;
+      }
+      continue;
+    }
+
+    out += char;
+    i++;
+  }
+
+  return out;
+}
+
 export function extractClassLists(text: string): ExtractedClassList[] {
   const results: ExtractedClassList[] = [];
+  const source = stripComments(text);
 
   for (const pattern of CLASS_PATTERNS) {
     pattern.lastIndex = 0;
     let match: RegExpExecArray | null;
-    while ((match = pattern.exec(text)) !== null) {
+    while ((match = pattern.exec(source)) !== null) {
       const classStr = match[1];
       if (!classStr) continue;
       const trimmed = classStr.trim();
       if (!trimmed) continue;
       const classes = trimmed.split(/\s+/).filter(Boolean);
       results.push({ offset: match.index, classes, raw: trimmed });
+    }
+  }
+
+  return results;
+}
+
+export type ClassAttributeValue = { offset: number; value: string };
+
+/**
+ * Class attribute values with their source offsets, before trimming. Used by
+ * whitespace rules that need the exact original text.
+ */
+export function extractClassAttributeValues(text: string): ClassAttributeValue[] {
+  const results: ClassAttributeValue[] = [];
+  const source = stripComments(text);
+
+  for (const pattern of CLASS_PATTERNS) {
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(source)) !== null) {
+      const value = match[1];
+      if (value === undefined || value.trim() === "") continue;
+      const relative = match[0].lastIndexOf(value);
+      results.push({ offset: match.index + Math.max(relative, 0), value });
     }
   }
 
@@ -130,17 +216,18 @@ export function extractHelperClassLists(
   functions: Set<string> = CLASS_HELPER_FUNCTIONS,
 ): ExtractedClassList[] {
   const results: ExtractedClassList[] = [];
+  const source = stripComments(text);
   const callRe = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g;
   let match: RegExpExecArray | null;
 
-  while ((match = callRe.exec(text)) !== null) {
+  while ((match = callRe.exec(source)) !== null) {
     if (!functions.has(match[1])) continue;
 
     const openParen = match.index + match[0].length - 1;
-    const closeParen = findMatchingParen(text, openParen);
+    const closeParen = findMatchingParen(source, openParen);
     if (closeParen === -1) continue;
 
-    const classes = extractArgumentClasses(text, openParen + 1, closeParen);
+    const classes = extractArgumentClasses(source, openParen + 1, closeParen);
     if (classes.length > 0) {
       results.push({ offset: match.index, classes, raw: classes.join(" ") });
     }
@@ -345,13 +432,19 @@ function skipBlockComment(text: string, start: number, end = text.length): numbe
 
 export function parseClassName(name: string): ParsedClass {
   let remaining = name;
-  const important = remaining.startsWith("!");
+  let important = remaining.startsWith("!");
   if (important) remaining = remaining.slice(1);
 
   const parts = splitVariantParts(remaining);
   const variants = parts.length > 1 ? parts.slice(0, -1) : [];
   const variant = variants.join(":");
   remaining = parts[parts.length - 1];
+
+  // `hover:!p-4` puts the marker after the variant, not at the start.
+  if (remaining.startsWith("!")) {
+    important = true;
+    remaining = remaining.slice(1);
+  }
 
   const negative = remaining.startsWith("-");
   if (negative) remaining = remaining.slice(1);
@@ -380,9 +473,10 @@ export type ExtractedElement = {
 
 export function extractElements(text: string): ExtractedElement[] {
   const results: ExtractedElement[] = [];
+  const source = stripComments(text);
   const re = /<([A-Za-z][\w]*(?:\.[A-Za-z][\w]*)*)((?:\s+[^>]*?)?)(\s*\/?\s*)>/g;
   let match: RegExpExecArray | null;
-  while ((match = re.exec(text)) !== null) {
+  while ((match = re.exec(source)) !== null) {
     const tag = match[1];
     const attrStr = match[2];
     const closing = match[3];
@@ -454,11 +548,12 @@ const ELEMENT_CLASS_PATTERNS = [
 
 export function extractElementsWithClasses(text: string): ElementClassList[] {
   const results: ElementClassList[] = [];
+  const source = stripComments(text);
   const seen = new Set<number>();
   for (const pattern of ELEMENT_CLASS_PATTERNS) {
     pattern.lastIndex = 0;
     let match: RegExpExecArray | null;
-    while ((match = pattern.exec(text)) !== null) {
+    while ((match = pattern.exec(source)) !== null) {
       if (seen.has(match.index)) continue;
       seen.add(match.index);
       const tag = match[1];
@@ -481,9 +576,10 @@ export function extractElementsWithClasses(text: string): ElementClassList[] {
 
 export function extractApplyBlocks(text: string): ExtractedClassList[] {
   const results: ExtractedClassList[] = [];
+  const source = stripComments(text);
   const re = /@apply\s+([^;]+)/g;
   let match: RegExpExecArray | null;
-  while ((match = re.exec(text)) !== null) {
+  while ((match = re.exec(source)) !== null) {
     const classStr = match[1];
     if (!classStr) continue;
     const trimmed = classStr.trim();

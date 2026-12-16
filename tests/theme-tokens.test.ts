@@ -3,7 +3,12 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { readDeclaredColorTokens, flattenColorScale } from "../src/core/theme-tokens.js";
+import {
+  readDeclaredColorTokens,
+  readDeclaredScaleTokens,
+  readDeclaredTheme,
+  flattenColorScale,
+} from "../src/core/theme-tokens.js";
 
 const tempDirs: string[] = [];
 
@@ -77,6 +82,74 @@ describe("readDeclaredColorTokens", () => {
 
   it("skips non-CSS entries", () => {
     expect(readDeclaredColorTokens(["/tmp/tailwind.config.js"]).size).toBe(0);
+  });
+});
+
+describe("readDeclaredScaleTokens", () => {
+  it("reads the spacing base and font sizes", () => {
+    const file = writeCss(
+      "app.css",
+      [
+        "@theme {",
+        "  --spacing: 0.25rem;",
+        "  --text-xs: 0.75rem;",
+        "  --text-hero: 4rem/1.1;",
+        "}",
+      ].join("\n"),
+    );
+
+    const scales = readDeclaredScaleTokens([file]);
+    expect(scales.spacingBase).toBe(4);
+    expect([...scales.fontSizes.entries()].sort((a, b) => a[0] - b[0])).toEqual([
+      [12, "xs"],
+      [64, "hero"],
+    ]);
+  });
+
+  it("accepts pixel values and ignores non-length ones", () => {
+    const file = writeCss("app.css", "@theme { --spacing: 8px; --text-body: calc(1rem + 2px); }");
+
+    const scales = readDeclaredScaleTokens([file]);
+    expect(scales.spacingBase).toBe(8);
+    expect(scales.fontSizes.size).toBe(0);
+  });
+
+  it("ignores tokens outside @theme and package CSS", () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "twlinter-scale-pkg-"));
+    tempDirs.push(root);
+    const packageDir = path.join(root, "node_modules", "tailwindcss");
+    mkdirSync(packageDir, { recursive: true });
+    const packageFile = path.join(packageDir, "theme.css");
+    writeFileSync(packageFile, "@theme { --spacing: 0.1rem; --text-sm: 0.875rem; }");
+
+    const appFile = writeCss(
+      "app.css",
+      ":root { --spacing: 0.5rem; } @theme { --text-body: 1rem; }",
+    );
+
+    expect(readDeclaredScaleTokens([packageFile]).spacingBase).toBeUndefined();
+    expect(readDeclaredScaleTokens([appFile]).spacingBase).toBeUndefined();
+    expect([...readDeclaredScaleTokens([appFile]).fontSizes.keys()]).toEqual([16]);
+  });
+
+  it("resets a font size with `initial`", () => {
+    const file = writeCss("app.css", "@theme { --text-brand: 2rem; --text-brand: initial; }");
+
+    expect(readDeclaredScaleTokens([file]).fontSizes.size).toBe(0);
+  });
+});
+
+describe("readDeclaredTheme", () => {
+  it("returns colors and scales from one pass", () => {
+    const file = writeCss(
+      "app.css",
+      "@theme { --color-brand: #111; --spacing: 0.3rem; --text-hero: 3rem; }",
+    );
+
+    const { colors, scales } = readDeclaredTheme([file]);
+    expect([...colors]).toEqual(["brand"]);
+    expect(scales.spacingBase).toBeCloseTo(4.8);
+    expect(scales.fontSizes.get(48)).toBe("hero");
   });
 });
 

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/tinyfroggy/twlint/main/twlinter.schema.json",
+  "title": "twlinter configuration",
+  "description": "Zero-config Tailwind CSS linter for the twlinter CLI and plugin.",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string" },
+    "files": {
+      "type": "array",
+      "description": "Glob patterns to scan. Defaults to the project's source files.",
+      "items": { "type": "string" }
+    },
+    "ignore": {
+      "type": "array",
+      "description": "Extra glob patterns to skip.",
+      "items": { "type": "string" }
+    },
+    "rules": { "$ref": "#/$defs/rules" },
+    "overrides": {
+      "type": "array",
+      "description": "Rule overrides scoped to files matching any of `files`.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "rules": { "$ref": "#/$defs/rules" }
+        },
+        "required": ["files"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "rules": {
+      "type": "object",
+      "description": "Rule id to severity, optionally with rule options.",
+      "additionalProperties": {
+        "oneOf": [
+          { "enum": ["off", "warn", "error"] },
+          { "type": "boolean" },
+          {
+            "type": "array",
+            "prefixItems": [{ "enum": ["off", "warn", "error"] }, {}],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        ]
+      }
+    }
+  }
+}

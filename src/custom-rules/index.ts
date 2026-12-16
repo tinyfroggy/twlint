@@ -2,6 +2,7 @@ import { Diagnostic } from "../types.js";
 import path from "node:path";
 import {
   extractClassLists,
+  extractClassAttributeValues,
   extractHelperClassLists,
   extractStringLiterals,
   extractElements,
@@ -17,6 +18,7 @@ import {
   splitColorUtility,
   splitPaletteClass,
 } from "./color-data.js";
+import { deprecatedReplacement, splitOpacityUtility } from "./deprecated-classes.js";
 import { nearestColorTokens, parseColor, roleOf } from "./color-values.js";
 import { collectJsClassSites, isJsFile } from "./js-sites.js";
 
@@ -60,6 +62,10 @@ export type CustomRuleOptions = {
    * plugin, which has no project context.
    */
   themeColors?: ReadonlySet<string>;
+  /** Pixels per spacing unit from the project's `--spacing` token. */
+  spacingBase?: number;
+  /** Font-size pixels to `--text-*` token names declared by the project. */
+  fontSizes?: ReadonlyMap<number, string>;
   /** Theme stylesheet, shown in messages so agents know where to add a token. */
   themeFile?: string;
   /** Resolve a color token name to a CSS color, e.g. `red-500` -> `oklch(...)`. */
@@ -68,6 +74,10 @@ export type CustomRuleOptions = {
   classifyClass?: (className: string) => ClassKind;
   /** User configuration for the `no-raw-colors` rule. */
   noRawColors?: NoRawColorsPolicy;
+  /** User configuration for the `no-arbitrary-values` rule. */
+  noArbitraryValues?: ClassPolicy;
+  /** User configuration for the `no-restricted-classes` rule. */
+  noRestrictedClasses?: ClassPolicy;
 };
 
 export type RuleCheck = (
@@ -311,9 +321,12 @@ function checkRequireFlexForFlexUtilities(text: string, filePath: string): Diagn
 
 // ─── prefer-theme-scale ─────────────────────────────────────────────────────
 
-/** Convert an arbitrary value + unit to a Tailwind spacing-scale index (4px base). */
-function toScaleValue(value: number, unit: string): number {
-  return unit === "px" ? value / 4 : value * 4;
+/** Tailwind's default spacing unit in pixels, used when no `--spacing` is set. */
+const DEFAULT_SPACING_BASE = 4;
+
+/** Convert an arbitrary value + unit to a Tailwind spacing-scale index. */
+function toScaleValue(value: number, unit: string, base = DEFAULT_SPACING_BASE): number {
+  return unit === "px" ? value / base : (value * 16) / base;
 }
 
 /**
@@ -358,10 +371,14 @@ function toPixels(value: number, unit: string): number | undefined {
   return undefined;
 }
 
-function nearestFontSize(pixels: number) {
-  return DEFAULT_FONT_SIZE_TOKENS.reduce((nearest, token) =>
+function nearestFontSize(pixels: number, declared?: ReadonlyMap<number, string>) {
+  const custom = declared?.get(pixels);
+  if (custom !== undefined) return { pixels, name: custom, custom: true };
+
+  const nearest = DEFAULT_FONT_SIZE_TOKENS.reduce((nearest, token) =>
     Math.abs(token.pixels - pixels) <= Math.abs(nearest.pixels - pixels) ? token : nearest,
   );
+  return { ...nearest, custom: false };
 }
 
 function checkPreferThemeScale(
@@ -386,7 +403,8 @@ function checkPreferThemeScale(
 
       if (utility === "text") {
         const pixels = toPixels(value, unit);
-        const nearest = pixels === undefined ? undefined : nearestFontSize(pixels);
+        const nearest =
+          pixels === undefined ? undefined : nearestFontSize(pixels, options?.fontSizes);
         const difference =
           nearest === undefined || pixels === undefined ? undefined : nearest.pixels - pixels;
 
@@ -396,7 +414,7 @@ function checkPreferThemeScale(
               filePath,
               text,
               offset,
-              `\`${arbitraryClass}\` matches built-in \`text-${nearest.name}\` (${nearest.pixels}px). Use \`text-${nearest.name}\`.`,
+              `\`${arbitraryClass}\` matches ${nearest.custom ? "project" : "built-in"} \`text-${nearest.name}\` (${nearest.pixels}px). Use \`text-${nearest.name}\`.`,
               "prefer-theme-scale",
             ),
           );
@@ -419,7 +437,9 @@ function checkPreferThemeScale(
       if (version === 3 && !isV3SpacingValue(value, unit)) continue;
 
       const themeVal =
-        version === 3 && unit === "px" && value === 1 ? "px" : toScaleValue(value, unit);
+        version === 3 && unit === "px" && value === 1
+          ? "px"
+          : toScaleValue(value, unit, options?.spacingBase);
       results.push(
         diag(
           filePath,
@@ -450,7 +470,7 @@ function checkNoMagicSpacing(
     while ((match = spacingRe.exec(raw)) !== null) {
       const value = Number(match[2]);
       const unit = match[3];
-      const scaleValue = toScaleValue(value, unit);
+      const scaleValue = toScaleValue(value, unit, options?.spacingBase);
       if (Number.isInteger(scaleValue)) continue;
       if (version === 3 && !isV3SpacingValue(value, unit)) continue;
 
@@ -936,6 +956,717 @@ function checkPreferDesignTokens(text: string, filePath: string): Diagnostic[] {
  * through `runCustomRules`; the ESLint/Oxlint plugin exposes each entry as
  * its own rule module.
  */
+// ─── shared helpers for the newer rules ────────────────────────────────────
+
+/** A class policy shared by `no-arbitrary-values` and `no-restricted-classes`. */
+export type ClassPolicy = {
+  /** Class patterns that this rule leaves alone, e.g. `["bg-[url(*)]"]`. */
+  allow?: string[];
+  /** Class patterns that are always reported, taking precedence over `allow`. */
+  deny?: string[];
+  /** Replaces the built-in message. Supports `{{className}}` and `{{file}}`. */
+  message?: string;
+};
+
+type ParsedToken = {
+  variants: string;
+  base: string;
+  leadingImportant: boolean;
+  trailingImportant: boolean;
+  negative: boolean;
+};
+
+function parseToken(className: string): ParsedToken {
+  const parsed = parseClassName(className);
+  let base = parsed.base;
+  const trailingImportant = base.endsWith("!");
+  if (trailingImportant) base = base.slice(0, -1);
+
+  return {
+    variants: parsed.variant,
+    base,
+    leadingImportant: parsed.important,
+    trailingImportant,
+    negative: parsed.negative,
+  };
+}
+
+/** Rebuild a class from a parsed token, preserving variants and `!`. */
+function buildToken(token: ParsedToken, base = token.base): string {
+  const variants = token.variants ? `${token.variants}:` : "";
+  const leading = token.leadingImportant ? "!" : "";
+  const negative = token.negative ? "-" : "";
+  const trailing = token.trailingImportant ? "!" : "";
+  return `${variants}${leading}${negative}${base}${trailing}`;
+}
+
+/** Class sites using the AST resolver for JS/TS and text extraction elsewhere. */
+function classSites(text: string, filePath: string): ReturnType<typeof extractClassLists> {
+  return collectClassLists(text, filePath, VARIANT_CLASS_FUNCTIONS);
+}
+
+type ClassReplacement = { range: [number, number]; text: string };
+
+/**
+ * Rebuild one class site after replacing `at` with `additions` and dropping
+ * `removals`. Returns `null` unless the tokens are a simple whitespace-
+ * separated run, so a fix can never rewrite code it does not understand.
+ */
+function replaceSiteClasses(
+  text: string,
+  site: ReturnType<typeof extractClassLists>[number],
+  at: string,
+  additions: string[],
+  removals: Set<string>,
+): ClassReplacement | null {
+  if (new Set(site.classes).size !== site.classes.length) return null;
+
+  const ranges: [number, number][] = [];
+  for (const token of site.classes) {
+    const range = tokenRange(text, site, token);
+    if (!range) return null;
+    ranges.push(range);
+  }
+
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  const start = sorted[0]?.[0];
+  const end = sorted.at(-1)?.[1];
+  if (start === undefined || end === undefined) return null;
+
+  for (let i = 1; i < sorted.length; i++) {
+    const gap = text.slice(sorted[i - 1][1], sorted[i][0]);
+    if (!/^\s*$/.test(gap)) return null;
+  }
+
+  const next: string[] = [];
+  let inserted = false;
+  for (const token of site.classes) {
+    if (token === at) {
+      next.push(...additions);
+      inserted = true;
+    }
+    if (!removals.has(token)) next.push(token);
+  }
+  if (!inserted) next.push(...additions);
+
+  const replacement = next.join(" ");
+  if (replacement === text.slice(start, end)) return null;
+  return { range: [start, end], text: replacement };
+}
+
+// ─── no-deprecated-classes ─────────────────────────────────────────────────
+
+function checkNoDeprecatedClasses(
+  text: string,
+  filePath: string,
+  options?: CustomRuleOptions,
+): Diagnostic[] {
+  if (options?.tailwindVersion === 3) return [];
+
+  const results: Diagnostic[] = [];
+  for (const site of classSites(text, filePath)) {
+    for (const className of site.classes) {
+      const token = parseToken(className);
+      if (token.negative) continue;
+
+      const replacement = deprecatedReplacement(token.base);
+      if (!replacement) continue;
+
+      const range = tokenRange(text, site, className);
+      const newName = buildToken(token, replacement);
+      results.push(
+        diag(
+          filePath,
+          text,
+          range?.[0] ?? site.offset,
+          `\`${className}\` is deprecated in Tailwind CSS v4. Use \`${newName}\` instead.`,
+          "no-deprecated-classes",
+          range ? { range, text: newName } : undefined,
+        ),
+      );
+    }
+  }
+  return results;
+}
+
+// ─── prefer-shorthand-spacing ──────────────────────────────────────────────
+
+type ShorthandGroup = {
+  prefixes: string[];
+  shorthand: string;
+  v4Only?: boolean;
+  /** Optional guard for values that have no shorthand equivalent. */
+  validValue?: (value: string) => boolean;
+};
+
+const SHORTHAND_GROUPS: ShorthandGroup[] = [
+  { prefixes: ["px", "py"], shorthand: "p" },
+  { prefixes: ["mx", "my"], shorthand: "m" },
+  { prefixes: ["gap-x", "gap-y"], shorthand: "gap" },
+  { prefixes: ["inset-x", "inset-y"], shorthand: "inset" },
+  { prefixes: ["overflow-x", "overflow-y"], shorthand: "overflow" },
+  { prefixes: ["scroll-mx", "scroll-my"], shorthand: "scroll-m" },
+  { prefixes: ["scroll-px", "scroll-py"], shorthand: "scroll-p" },
+  { prefixes: ["border-x", "border-y"], shorthand: "border" },
+  {
+    prefixes: ["w", "h"],
+    shorthand: "size",
+    v4Only: true,
+    validValue: (value) => /^\d+(?:\.\d+)?$|^\d+\/\d+$|^\[.+\]$/.test(value),
+  },
+  { prefixes: ["top", "right", "bottom", "left"], shorthand: "inset" },
+];
+
+function shorthandValue(base: string, prefix: string): string | null {
+  if (base === prefix) return "";
+  if (base.startsWith(`${prefix}-`)) return base.slice(prefix.length + 1);
+  return null;
+}
+
+function checkPreferShorthandSpacing(
+  text: string,
+  filePath: string,
+  options?: CustomRuleOptions,
+): Diagnostic[] {
+  const version = options?.tailwindVersion ?? 4;
+  const results: Diagnostic[] = [];
+
+  for (const site of classSites(text, filePath)) {
+    const parsed = site.classes.map((className) => ({ className, token: parseToken(className) }));
+
+    for (const group of SHORTHAND_GROUPS) {
+      if (group.v4Only && version === 3) continue;
+
+      const byScope = new Map<
+        string,
+        Map<string, { className: string; token: ParsedToken; value: string }[]>
+      >();
+
+      for (const item of parsed) {
+        const scope = [
+          item.token.variants,
+          item.token.leadingImportant,
+          item.token.trailingImportant,
+          item.token.negative,
+        ].join("|");
+
+        for (const prefix of group.prefixes) {
+          const value = shorthandValue(item.token.base, prefix);
+          if (value === null) continue;
+          if (group.validValue && !group.validValue(value)) continue;
+
+          let entry = byScope.get(scope);
+          if (!entry) {
+            entry = new Map();
+            byScope.set(scope, entry);
+          }
+          const list = entry.get(prefix) ?? [];
+          list.push({ ...item, value });
+          entry.set(prefix, list);
+        }
+      }
+
+      for (const entry of byScope.values()) {
+        const matches = group.prefixes.map((prefix) => entry.get(prefix) ?? []);
+        if (matches.some((list) => list.length !== 1)) continue;
+
+        const selected = matches.map((list) => list[0]);
+        const values = new Set(selected.map((item) => item.value));
+        if (values.size !== 1) continue;
+
+        const value = selected[0].value;
+        const targetBase = value === "" ? group.shorthand : `${group.shorthand}-${value}`;
+        const first = selected[0];
+        const target = buildToken(first.token, targetBase);
+
+        const alreadyPresent = site.classes.some((className) => {
+          const token = parseToken(className);
+          return token.base === targetBase && token.variants === first.token.variants;
+        });
+        if (alreadyPresent) continue;
+
+        // A different value in the same group means collapsing would change
+        // which utility wins, so leave that class list alone.
+        const conflicting = site.classes.some((className) => {
+          const token = parseToken(className);
+          if (
+            group.prefixes.some(
+              (prefix) => token.base === prefix || token.base.startsWith(`${prefix}-`),
+            )
+          ) {
+            return false;
+          }
+          return token.base === group.shorthand || token.base.startsWith(`${group.shorthand}-`);
+        });
+        if (conflicting) continue;
+
+        const range = tokenRange(text, site, first.className);
+        if (!range) continue;
+
+        const fix = replaceSiteClasses(
+          text,
+          site,
+          first.className,
+          [target],
+          new Set(selected.map((item) => item.className)),
+        );
+        const list = selected.map((item) => `\`${item.className}\``).join(" and ");
+        results.push(
+          diag(
+            filePath,
+            text,
+            range[0],
+            `${list} can be written as \`${target}\`.`,
+            "prefer-shorthand-spacing",
+            fix ?? undefined,
+          ),
+        );
+      }
+    }
+  }
+
+  return results;
+}
+
+// ─── prefer-slash-opacity ──────────────────────────────────────────────────
+
+function isColorUtilityClass(base: string, options?: CustomRuleOptions): boolean {
+  if (options?.classifyClass) return options.classifyClass(base) === "color";
+  if (splitPaletteClass(base)) return true;
+
+  const utility = splitColorUtility(base);
+  if (!utility) return false;
+  if (["white", "black", "transparent", "current", "inherit"].includes(utility.value)) {
+    return true;
+  }
+  if (utility.value.startsWith("[") || utility.value.startsWith("(")) return true;
+  return options?.themeColors?.has(utility.value) ?? false;
+}
+
+function checkPreferSlashOpacity(
+  text: string,
+  filePath: string,
+  options?: CustomRuleOptions,
+): Diagnostic[] {
+  if (options?.tailwindVersion === 3) return [];
+
+  const results: Diagnostic[] = [];
+  for (const site of classSites(text, filePath)) {
+    const parsed = site.classes.map((className) => ({ className, token: parseToken(className) }));
+
+    for (const item of parsed) {
+      const opacity = splitOpacityUtility(item.token.base);
+      if (!opacity) continue;
+
+      const candidates = parsed.filter(
+        (candidate) =>
+          candidate !== item &&
+          candidate.token.variants === item.token.variants &&
+          candidate.token.leadingImportant === item.token.leadingImportant &&
+          candidate.token.trailingImportant === item.token.trailingImportant &&
+          candidate.token.negative === false &&
+          candidate.token.base.startsWith(`${opacity.utility}-`) &&
+          isColorUtilityClass(candidate.token.base, options),
+      );
+
+      const range = tokenRange(text, site, item.className);
+      const at = range?.[0] ?? site.offset;
+
+      if (candidates.length !== 1) {
+        results.push(
+          diag(
+            filePath,
+            text,
+            at,
+            `\`${item.className}\` is removed in Tailwind CSS v4. Use the opacity modifier form, e.g. \`bg-black/${opacity.opacity}\`.`,
+            "prefer-slash-opacity",
+          ),
+        );
+        continue;
+      }
+
+      const color = candidates[0];
+      const [colorBase] = color.token.base.split("/");
+      const targetBase = opacity.opacity === "100" ? colorBase : `${colorBase}/${opacity.opacity}`;
+      const target = buildToken({ ...color.token, base: targetBase });
+
+      const fix = replaceSiteClasses(
+        text,
+        site,
+        color.className,
+        [target],
+        new Set([item.className, color.className]),
+      );
+
+      results.push(
+        diag(
+          filePath,
+          text,
+          range?.[0] ?? site.offset,
+          `\`${item.className}\` is removed in Tailwind CSS v4. Use \`${target}\` instead.`,
+          "prefer-slash-opacity",
+          fix ?? undefined,
+        ),
+      );
+    }
+  }
+  return results;
+}
+
+// ─── require-static-classes ────────────────────────────────────────────────
+
+/** The static partial of a dynamic class expression, e.g. `bg-` in `` `bg-${x}` ``. */
+function dynamicClassFragment(expression: string): string | null {
+  for (const match of expression.matchAll(/([^\s`"'{}]+)\$\{/g)) {
+    const fragment = match[1];
+    if (fragment.endsWith("-") || fragment.endsWith(":")) return fragment;
+  }
+
+  for (const match of expression.matchAll(/["'`]([^"'`]*?)["'`]\s*\+/g)) {
+    if (match[1].endsWith("-") || match[1].endsWith(":")) return match[1];
+  }
+  for (const match of expression.matchAll(/\+\s*["'`]([^"'`]*?)["'`]/g)) {
+    if (match[1].startsWith("-")) return match[1];
+  }
+
+  return null;
+}
+
+function checkRequireStaticClasses(text: string, filePath: string): Diagnostic[] {
+  const results: Diagnostic[] = [];
+  const helperNames = "cn|clsx|cx|classnames|classNames|twMerge|twJoin|tw";
+  const expressions: { index: number; expression: string }[] = [];
+
+  const attribute = /(?:className|class)\s*=\s*\{([^{}]*)\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = attribute.exec(text)) !== null) {
+    expressions.push({ index: match.index, expression: match[1] ?? "" });
+  }
+
+  const helper = new RegExp(`(?<![\\w$.])(?:${helperNames})\\s*\\(([^()]*)\\)`, "g");
+  while ((match = helper.exec(text)) !== null) {
+    expressions.push({ index: match.index, expression: match[1] ?? "" });
+  }
+
+  const templatePatterns = [
+    /(?:className|class)\s*=\s*\{\s*(`[\s\S]*?`)\s*\}/g,
+    new RegExp(`(?<![\\w$.])(?:${helperNames})\\s*\\(\\s*(\`[\\s\\S]*?\`)`, "g"),
+  ];
+  for (const pattern of templatePatterns) {
+    while ((match = pattern.exec(text)) !== null) {
+      expressions.push({ index: match.index, expression: match[1] ?? "" });
+    }
+  }
+
+  const seen = new Set<number>();
+  const longest = new Map<number, string>();
+  for (const { index, expression } of expressions) {
+    const current = longest.get(index);
+    if (current === undefined || expression.length > current.length) {
+      longest.set(index, expression);
+    }
+  }
+
+  for (const [index, expression] of longest) {
+    if (seen.has(index)) continue;
+    seen.add(index);
+    if (!expression.includes("+") && !expression.includes("${")) continue;
+
+    const fragment = dynamicClassFragment(expression);
+    if (!fragment) continue;
+
+    results.push(
+      diag(
+        filePath,
+        text,
+        index,
+        `Class list is built dynamically (\`${fragment}\` + value). twlinter cannot verify the generated classes; use complete class strings or a static variant map.`,
+        "require-static-classes",
+      ),
+    );
+  }
+
+  return results;
+}
+
+// ─── no-arbitrary-values ───────────────────────────────────────────────────
+
+function checkNoArbitraryValues(
+  text: string,
+  filePath: string,
+  options?: CustomRuleOptions,
+): Diagnostic[] {
+  const policy = options?.noArbitraryValues;
+  const allow = compilePatterns(policy?.allow);
+  const deny = compilePatterns(policy?.deny);
+  const results: Diagnostic[] = [];
+
+  for (const site of classSites(text, filePath)) {
+    for (const className of site.classes) {
+      const token = parseToken(className);
+      if (!/\[[^\]]+\]/.test(token.base)) continue;
+      if (matchesAny(allow, className) && !matchesAny(deny, className)) continue;
+
+      const range = tokenRange(text, site, className);
+      const message = policy?.message
+        ? applyMessage(policy.message, messageData(className, options, []))
+        : `\`${className}\` uses an arbitrary value. Use a theme token or a named scale step instead.`;
+
+      results.push(
+        diag(filePath, text, range?.[0] ?? site.offset, message, "no-arbitrary-values", undefined),
+      );
+    }
+  }
+
+  return results;
+}
+
+// ─── prefer-logical-properties ─────────────────────────────────────────────
+
+function logicalReplacement(base: string): string | null {
+  let match = /^(scroll-m|scroll-p|m|p)([lr])-(.+)$/.exec(base);
+  if (match) return `${match[1]}${match[2] === "l" ? "s" : "e"}-${match[3]}`;
+
+  match = /^border-([lr])(?:-(.+))?$/.exec(base);
+  if (match) return `border-${match[1] === "l" ? "s" : "e"}${match[2] ? `-${match[2]}` : ""}`;
+
+  match = /^rounded-([lr])(?:-(.+))?$/.exec(base);
+  if (match) return `rounded-${match[1] === "l" ? "s" : "e"}${match[2] ? `-${match[2]}` : ""}`;
+
+  match = /^rounded-(tl|tr|bl|br)(?:-(.+))?$/.exec(base);
+  if (match) {
+    const corners: Record<string, string> = { tl: "ss", tr: "se", bl: "es", br: "ee" };
+    return `rounded-${corners[match[1]]}${match[2] ? `-${match[2]}` : ""}`;
+  }
+
+  match = /^(text|float|clear)-(left|right)$/.exec(base);
+  if (match) return `${match[1]}-${match[2] === "left" ? "start" : "end"}`;
+
+  match = /^(left|right)-(.+)$/.exec(base);
+  if (match) return `${match[1] === "left" ? "start" : "end"}-${match[2]}`;
+
+  return null;
+}
+
+function checkPreferLogicalProperties(text: string, filePath: string): Diagnostic[] {
+  const results: Diagnostic[] = [];
+
+  for (const site of classSites(text, filePath)) {
+    for (const className of site.classes) {
+      const token = parseToken(className);
+      const replacement = logicalReplacement(token.base);
+      if (!replacement) continue;
+
+      const range = tokenRange(text, site, className);
+      const newName = buildToken(token, replacement);
+      results.push(
+        diag(
+          filePath,
+          text,
+          range?.[0] ?? site.offset,
+          `\`${className}\` uses a physical direction. Use the logical property \`${newName}\` for RTL support.`,
+          "prefer-logical-properties",
+          range ? { range, text: newName } : undefined,
+        ),
+      );
+    }
+  }
+
+  return results;
+}
+
+// ─── no-inline-styles ──────────────────────────────────────────────────────
+
+function inlineStyleProperty(declarations: string): string | null {
+  const match = /(?:^|[;{])\s*([\w-]+)\s*:/.exec(declarations);
+  return match?.[1] ?? null;
+}
+
+function checkNoInlineStyles(text: string, filePath: string): Diagnostic[] {
+  const results: Diagnostic[] = [];
+  const jsxRanges: [number, number][] = [];
+
+  const jsx = /style\s*=\s*\{\{([\s\S]*?)\}\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = jsx.exec(text)) !== null) {
+    jsxRanges.push([match.index, match.index + match[0].length]);
+    const property = inlineStyleProperty(match[1]);
+    results.push(
+      diag(
+        filePath,
+        text,
+        match.index,
+        property
+          ? `Inline style \`${property}\` on an element. Use a Tailwind utility or a component variant instead.`
+          : "Inline style on an element. Use a Tailwind utility or a component variant instead.",
+        "no-inline-styles",
+      ),
+    );
+  }
+
+  const html = /style\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  while ((match = html.exec(text)) !== null) {
+    if (jsxRanges.some(([start, end]) => match!.index >= start && match!.index < end)) continue;
+    const value = match[1] ?? match[2] ?? "";
+    if (value.trim() === "") continue;
+    const property = inlineStyleProperty(value);
+    results.push(
+      diag(
+        filePath,
+        text,
+        match.index,
+        property
+          ? `Inline style \`${property}\` on an element. Use a Tailwind utility or a component variant instead.`
+          : "Inline style on an element. Use a Tailwind utility or a component variant instead.",
+        "no-inline-styles",
+      ),
+    );
+  }
+
+  return results;
+}
+
+// ─── no-unnecessary-whitespace ─────────────────────────────────────────────
+
+function normalizeClassWhitespace(value: string): string {
+  return value
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .join("\n")
+    .trim();
+}
+
+function checkNoUnnecessaryWhitespace(text: string, filePath: string): Diagnostic[] {
+  const results: Diagnostic[] = [];
+
+  for (const { offset, value } of extractClassAttributeValues(text)) {
+    const normalized = normalizeClassWhitespace(value);
+    if (normalized === value || normalized === "") continue;
+
+    results.push(
+      diag(
+        filePath,
+        text,
+        offset,
+        "Class list contains unnecessary whitespace.",
+        "no-unnecessary-whitespace",
+        { range: [offset, offset + value.length], text: normalized },
+      ),
+    );
+  }
+
+  return results;
+}
+
+// ─── enforce-important-position ────────────────────────────────────────────
+
+function checkImportantPosition(
+  text: string,
+  filePath: string,
+  options?: CustomRuleOptions,
+): Diagnostic[] {
+  const version = options?.tailwindVersion ?? 4;
+  const results: Diagnostic[] = [];
+
+  for (const site of classSites(text, filePath)) {
+    for (const className of site.classes) {
+      const token = parseToken(className);
+      if (token.leadingImportant === token.trailingImportant) continue;
+
+      const canonical =
+        version === 4
+          ? { ...token, leadingImportant: false, trailingImportant: true }
+          : { ...token, leadingImportant: true, trailingImportant: false };
+      const newName = buildToken(canonical);
+      if (newName === className) continue;
+
+      const range = tokenRange(text, site, className);
+      results.push(
+        diag(
+          filePath,
+          text,
+          range?.[0] ?? site.offset,
+          `\`${className}\` uses the deprecated important position. Write \`${newName}\` instead.`,
+          "enforce-important-position",
+          range ? { range, text: newName } : undefined,
+        ),
+      );
+    }
+  }
+
+  return results;
+}
+
+// ─── enforce-variable-syntax ───────────────────────────────────────────────
+
+function checkVariableSyntax(
+  text: string,
+  filePath: string,
+  options?: CustomRuleOptions,
+): Diagnostic[] {
+  if (options?.tailwindVersion === 3) return [];
+
+  const results: Diagnostic[] = [];
+  for (const site of classSites(text, filePath)) {
+    for (const className of site.classes) {
+      const token = parseToken(className);
+      if (!token.base.includes("[var(") && !/\[--[\w-]+\]/.test(token.base)) continue;
+
+      const replacement = token.base
+        .replace(/\[var\((--[\w-]+)\)\]/g, "($1)")
+        .replace(/\[(--[\w-]+)\]/g, "($1)");
+      if (replacement === token.base) continue;
+
+      const range = tokenRange(text, site, className);
+      const newName = buildToken(token, replacement);
+      results.push(
+        diag(
+          filePath,
+          text,
+          range?.[0] ?? site.offset,
+          `\`${className}\` uses the pre-v4 variable syntax. Write \`${newName}\` instead.`,
+          "enforce-variable-syntax",
+          range ? { range, text: newName } : undefined,
+        ),
+      );
+    }
+  }
+
+  return results;
+}
+
+// ─── no-restricted-classes ─────────────────────────────────────────────────
+
+function checkNoRestrictedClasses(
+  text: string,
+  filePath: string,
+  options?: CustomRuleOptions,
+): Diagnostic[] {
+  const policy = options?.noRestrictedClasses;
+  const deny = compilePatterns(policy?.deny);
+  if (deny.length === 0) return [];
+  const allow = compilePatterns(policy?.allow);
+
+  const results: Diagnostic[] = [];
+  for (const site of classSites(text, filePath)) {
+    for (const className of site.classes) {
+      if (!matchesAny(deny, className)) continue;
+      if (matchesAny(allow, className)) continue;
+
+      const range = tokenRange(text, site, className);
+      const message = policy?.message
+        ? applyMessage(policy.message, messageData(className, options, []))
+        : `\`${className}\` is restricted in this project.`;
+
+      results.push(
+        diag(filePath, text, range?.[0] ?? site.offset, message, "no-restricted-classes"),
+      );
+    }
+  }
+
+  return results;
+}
+
 export const CUSTOM_RULES: Record<string, RuleCheck> = {
   "no-duplicate-utilities": checkNoDuplicateUtilities,
   "prefer-truncate-shorthand": checkPreferTruncateShorthand,
@@ -948,6 +1679,17 @@ export const CUSTOM_RULES: Record<string, RuleCheck> = {
   "detect-conflicts-in-template-literals": checkDetectConflictsInTemplateLiterals,
   "prefer-design-tokens": checkPreferDesignTokens,
   "no-raw-colors": checkNoRawColors,
+  "no-deprecated-classes": checkNoDeprecatedClasses,
+  "prefer-shorthand-spacing": checkPreferShorthandSpacing,
+  "prefer-slash-opacity": checkPreferSlashOpacity,
+  "require-static-classes": checkRequireStaticClasses,
+  "no-arbitrary-values": checkNoArbitraryValues,
+  "prefer-logical-properties": checkPreferLogicalProperties,
+  "no-inline-styles": checkNoInlineStyles,
+  "no-unnecessary-whitespace": checkNoUnnecessaryWhitespace,
+  "enforce-important-position": checkImportantPosition,
+  "enforce-variable-syntax": checkVariableSyntax,
+  "no-restricted-classes": checkNoRestrictedClasses,
 };
 
 export function runCustomRules(

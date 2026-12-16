@@ -88,6 +88,7 @@
     "vitest": "^5.0.0"
   },
   "files": [
-    "dist"
+    "dist",
+    "twlinter.schema.json"
   ]
 }
