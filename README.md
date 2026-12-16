@@ -232,6 +232,10 @@ disable one. The same ids are used by the [plugin](#oxlint-and-eslint-plugin),
 so `"no-magic-spacing": "off"` and `"twlinter/no-magic-spacing": "off"` mean the
 same thing.
 
+The config file also accepts two file-discovery keys: `files` (glob patterns to
+scan instead of the defaults) and `ignore` (extra glob patterns to skip, on top
+of the built-in ignores and the project's root `.gitignore`).
+
 Editor autocomplete comes from the bundled schema:
 
 ```json
@@ -265,6 +269,10 @@ directives are `twlint-disable`, `twlint-enable`, `twlint-disable-line`, and
 <div className="p-[13px]" /> {/* twlint-disable-line no-magic-spacing */}
 ```
 
+The directives also work in block comments (`/* */`), HTML/JSX comments
+(`<!-- -->`), and template comments (`{# #}`), and can list several rule ids
+separated by commas or spaces.
+
 A rule id that does not exist (usually a typo) is reported with a suggestion on
 stderr, and an invalid severity is called out instead of being ignored:
 
@@ -283,6 +291,11 @@ reach where it can run the CLI as a subprocess (see the
 [plugin](#oxlint-and-eslint-plugin) notes).
 
 ### Custom rules
+
+Every custom rule is on (`warn`) by default except four opt-in rules:
+`no-arbitrary-values`, `no-restricted-classes`, `prefer-logical-properties`,
+and `no-inline-styles`. Enable those explicitly in config when your project
+wants them.
 
 | Rule | What it catches |
 | --- | --- |
