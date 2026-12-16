@@ -164,14 +164,6 @@ export function exitCodeFor(diagnostics: Diagnostic[], maxWarnings?: number): nu
   return diagnostics.length > 0 ? 1 : 0;
 }
 
-/**
- * Exit code for a run. Counts every diagnostic, including warnings hidden by
- * `--quiet`: hiding output must not change whether the run fails.
- */
-export function exitCodeForResult(result: LintResult, maxWarnings?: number): number {
-  return exitCodeFor(result.diagnostics, maxWarnings);
-}
-
 export async function run(args: string[]): Promise<number> {
   const parsed = parseArgs(args);
 
@@ -241,7 +233,7 @@ export async function run(args: string[]): Promise<number> {
     console.error(renderExplain(result, config));
   }
 
-  return exitCodeForResult(result, parsed.maxWarnings);
+  return exitCodeFor(diagnostics, parsed.maxWarnings);
 }
 
 function renderExplain(

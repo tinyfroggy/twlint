@@ -10,4 +10,6 @@ shorthand and policy rules (`prefer-shorthand-spacing`,
 `enforce-important-position`. Add `--dry-run`/`--diff`, `--format github`,
 `--max-warnings`, `--quiet`, inline `twlint-disable` comments, per-glob
 `overrides`, a bundled JSON schema, and project `--spacing`/`--text-*`
-awareness.
+awareness. Respect the project's root `.gitignore` during discovery, skip
+HTML inside JS/TS string literals, and only autofix literal SVG/JSX color
+attributes when a theme token is available.

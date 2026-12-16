@@ -20,7 +20,7 @@ import {
 } from "./color-data.js";
 import { deprecatedReplacement, splitOpacityUtility } from "./deprecated-classes.js";
 import { nearestColorTokens, parseColor, roleOf } from "./color-values.js";
-import { collectJsClassSites, isJsFile } from "./js-sites.js";
+import { collectJsClassSitesOrNull, isJsFile } from "./js-sites.js";
 
 import { boundedEditDistance } from "../core/class-kind.js";
 import type { ClassKind } from "../core/class-kind.js";
@@ -781,8 +781,10 @@ function collectClassLists(
   functions: Set<string>,
 ): ReturnType<typeof extractClassLists> {
   if (isJsFile(filePath)) {
-    const sites = collectJsClassSites(text, functions);
-    if (sites.length > 0) return sites;
+    const sites = collectJsClassSitesOrNull(text, functions);
+    // A clean parse with no sites means there is nothing to lint: do not fall
+    // back to text extraction, which would read HTML inside string literals.
+    if (sites !== null) return sites;
   }
   return [...extractClassLists(text), ...extractHelperClassLists(text, functions)];
 }
@@ -899,9 +901,9 @@ function checkRawColorAttributes(
 
       const at = text.indexOf(value, element.offset);
       const range: [number, number] | null = at === -1 ? null : [at, at + value.length];
-      const fix = range
-        ? { range, text: token ? `var(--color-${token})` : "currentColor" }
-        : undefined;
+      // Only autofix to a real theme token. `currentColor` is a hint in the
+      // message, not a safe rewrite: it silently changes rendered colors.
+      const fix = range && token ? { range, text: `var(--color-${token})` } : undefined;
 
       results.push(
         diag(filePath, text, range?.[0] ?? element.offset, message, "no-raw-colors", fix),

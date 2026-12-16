@@ -36,6 +36,19 @@ describe("comment stripping", () => {
   });
 });
 
+describe("HTML inside JS strings", () => {
+  it("does not lint HTML class attributes embedded in TS strings", () => {
+    const diagnostics = run(
+      ["no-deprecated-classes", "prefer-shorthand-spacing"],
+      'const html = `<div class="shadow rounded px-4 py-4">x</div>`;',
+      undefined,
+      "/report.ts",
+    );
+
+    expect(diagnostics).toHaveLength(0);
+  });
+});
+
 describe("theme-scale awareness", () => {
   it("scales spacing suggestions to a project `--spacing`", () => {
     const [diagnostic] = run(["prefer-theme-scale"], '<div className="p-[16px]" />', {

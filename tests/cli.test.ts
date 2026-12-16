@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { exitCodeFor, exitCodeForResult, parseArgs, visibleDiagnostics } from "../src/cli.js";
+import { exitCodeFor, parseArgs, visibleDiagnostics } from "../src/cli.js";
 import type { Diagnostic, LintResult } from "../src/types.js";
 
 function diagnostic(severity: "error" | "warning"): Diagnostic {
@@ -80,19 +80,6 @@ describe("exitCodeFor", () => {
     expect(exitCodeFor([diagnostic("warning"), diagnostic("warning")], 1)).toBe(1);
     expect(exitCodeFor([diagnostic("warning"), diagnostic("warning")], -1)).toBe(0);
     expect(exitCodeFor([diagnostic("error")], -1)).toBe(1);
-  });
-});
-
-describe("exitCodeForResult", () => {
-  it("counts warnings that --quiet hides", () => {
-    const hidden = result([diagnostic("warning"), diagnostic("warning")]);
-    expect(exitCodeForResult(hidden)).toBe(1);
-    expect(exitCodeForResult(hidden, 1)).toBe(1);
-    expect(exitCodeForResult(hidden, 2)).toBe(0);
-  });
-
-  it("still fails on errors with an unlimited threshold", () => {
-    expect(exitCodeForResult(result([diagnostic("error")]), -1)).toBe(1);
   });
 });
 

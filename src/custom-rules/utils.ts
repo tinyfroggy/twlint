@@ -187,7 +187,7 @@ export function extractClassAttributeValues(text: string): ClassAttributeValue[]
  * `tv` are intentionally absent: their objects mix variant names and values,
  * so a text scan cannot tell a class from a variant name.
  */
-const CLASS_HELPER_FUNCTIONS = new Set([
+export const CLASS_HELPER_FUNCTIONS = new Set([
   "cn",
   "clsx",
   "cx",

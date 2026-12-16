@@ -3,10 +3,12 @@ import path from "node:path";
 import { TextDocument } from "../core/text-document.js";
 
 import {
+  CLASS_HELPER_FUNCTIONS,
   extractClassLists,
   extractHelperClassLists,
   parseClassName,
 } from "../custom-rules/utils.js";
+import { collectJsClassSitesOrNull, isJsFile } from "../custom-rules/js-sites.js";
 
 import type { Diagnostic } from "../types.js";
 
@@ -49,8 +51,12 @@ export function getUnknownClassDiagnostics(
   const text = document.getText();
   const diagnostics: Diagnostic[] = [];
   const cssClasses = getCssDefinedClasses(options.dependencyPaths);
-  // Classes directly on elements plus classes passed through `cn(...)`-style helpers.
-  const classLists = [...extractClassLists(text), ...extractHelperClassLists(text)];
+  // JS/TS files use the AST resolver so HTML inside template literals is not
+  // treated as a Tailwind class list; other files use text extraction.
+  const jsSites = isJsFile(filePath)
+    ? collectJsClassSitesOrNull(text, CLASS_HELPER_FUNCTIONS)
+    : null;
+  const classLists = jsSites ?? [...extractClassLists(text), ...extractHelperClassLists(text)];
 
   for (const { offset, classes } of classLists) {
     const candidates = classes.filter((className) => !MARKER_CLASS_RE.test(className));

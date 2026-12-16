@@ -339,13 +339,17 @@ See the [compatibility table](#compatibility) for the summary.
 
 ### Where classes are found
 
+Discovery skips the paths listed in the project's root `.gitignore` in addition
+to common dependency and build directories.
+
 `no-unknown-classes` reads classes on elements and in `cn`-style helpers (`cn`,
 `clsx`, `cx`, `classnames`, `classNames`, `cva`, `tv`, `twMerge`, `twJoin`,
 `tw`). It accepts Tailwind
 utilities, `@utility` names, and plain class selectors from the theme's CSS
 import graph, and reports anything else with a spelling suggestion when one is
 close. Rules that can rewrite a class use the same extraction for JS/TS files,
-and commented-out markup is never linted.
+and commented-out markup is never linted. JS/TS files are parsed, so HTML
+inside plain string or template literals is not treated as Tailwind markup.
 
 ### Theme awareness
 

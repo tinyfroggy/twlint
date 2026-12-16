@@ -156,6 +156,34 @@ describe("getUnknownClassDiagnostics", () => {
     expect(diagnostics[0].message).toContain("flex-cols");
   });
 
+  it("ignores HTML class attributes inside template literals in TS files", () => {
+    const designSystem = mockDesignSystem(["flex"]);
+
+    const diagnostics = getUnknownClassDiagnostics(
+      { v4: true },
+      designSystem,
+      documentFor(
+        'const html = `<style>.muted{color:#777}</style><p class="muted">x</p><div class="stats"></div>`;',
+      ),
+      "/report.ts",
+    );
+
+    expect(diagnostics).toHaveLength(0);
+  });
+
+  it("ignores class attributes split across string concatenation in TS files", () => {
+    const designSystem = mockDesignSystem(["flex"]);
+
+    const diagnostics = getUnknownClassDiagnostics(
+      { v4: true },
+      designSystem,
+      documentFor(`const html = '<span class="sev ' + severity + '">' + label + '</span>';`),
+      "/report.ts",
+    );
+
+    expect(diagnostics).toHaveLength(0);
+  });
+
   it("falls back to the v3 JIT context when no design system is present", () => {
     const jitContext = {
       getClassOrder(classes: string[]) {
