@@ -33,8 +33,10 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Install dependencies (engine-strict)
+        # Fail the install on any supported Node version if a production or
+        # tooling dependency's engines range excludes it (F-013).
+        run: npm ci --engine-strict
 
       - name: Audit production dependencies
         # Fails on criticals. Two high-severity advisories remain via
@@ -48,6 +50,9 @@ jobs:
 
       - name: Build package
         run: npm run build
+
+      - name: Package smoke test
+        run: node scripts/verify-package.mjs --skip-build
 
   # Stable required-check name for branch protection. The matrix job above
   # reports as "Node <version>", so this aggregates it under a single check.

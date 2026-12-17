@@ -142,6 +142,7 @@ export const RULE_CATALOG: readonly RuleMeta[] = [
     type: "suggestion",
     defaultSeverity: "warn",
     capability: "text",
+    fixable: "code",
   },
   {
     id: "no-raw-colors",
@@ -159,6 +160,8 @@ export const RULE_CATALOG: readonly RuleMeta[] = [
     type: "suggestion",
     defaultSeverity: "warn",
     capability: "design-system",
+    fixable: "code",
+    hasSuggestions: true,
   },
   {
     id: "cssConflict",

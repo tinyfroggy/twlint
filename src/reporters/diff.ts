@@ -4,15 +4,24 @@ import { unifiedDiff } from "../core/diff.js";
 
 import type { FixChange } from "../core/diff.js";
 
-function label(prefix: string, file: string): string {
-  return `${prefix}/${path.relative(process.cwd(), file).split(path.sep).join("/")}`;
+export type DiffOptions = { rootDir?: string };
+
+function label(prefix: string, file: string, rootDir: string): string {
+  const relative = path.isAbsolute(file) ? path.relative(rootDir, file) : file;
+  return `${prefix}/${relative.split(path.sep).join("/")}`;
 }
 
 /** A unified diff for every file a `--fix` would change. */
-export function renderDiff(changes: FixChange[]): string {
+export function renderDiff(changes: FixChange[], options: DiffOptions = {}): string {
+  const rootDir = options.rootDir ?? process.cwd();
   return changes
     .map((change) =>
-      unifiedDiff(change.original, change.result, label("a", change.file), label("b", change.file)),
+      unifiedDiff(
+        change.original,
+        change.result,
+        label("a", change.file, rootDir),
+        label("b", change.file, rootDir),
+      ),
     )
     .filter((diff): diff is string => diff !== null)
     .join("\n");

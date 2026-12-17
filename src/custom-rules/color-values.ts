@@ -201,6 +201,7 @@ function fromHslRgb(h: number, s: number, l: number): [number, number, number] {
 }
 
 function fromHex(hex: string): Lab | null {
+  if (typeof hex !== "string" || !hex.startsWith("#")) return null;
   let digits = hex.slice(1);
   if (digits.length === 3 || digits.length === 4) {
     digits = [...digits].map((d) => d + d).join("");
@@ -239,8 +240,10 @@ export function parseColor(value: string): Lab | null {
   if (!text) return null;
   if (text.startsWith("#")) return fromHex(text);
 
-  const named = NAMED_COLORS[text];
-  if (named) return fromHex(named);
+  if (Object.hasOwn(NAMED_COLORS, text)) {
+    const named = NAMED_COLORS[text];
+    return typeof named === "string" ? fromHex(named) : null;
+  }
 
   const match = text.match(/^([a-z]+)\((.*)\)$/s);
   if (!match) return null;
@@ -300,6 +303,29 @@ export function parseColor(value: string): Lab | null {
   }
 }
 
+/** True when `value` is a complete CSS color literal this parser understands. */
+export function isValidCssColor(value: string): boolean {
+  return parseColor(value) !== null;
+}
+
+/**
+ * Parse a Tailwind arbitrary color value (`#fff`, `rgb(255_0_0)`,
+ * `oklch(0.7_0.1_200)`), where underscores stand in for spaces. Returns `null`
+ * for invalid hex lengths, variables, and unsupported functions.
+ */
+export function parseTailwindColorValue(value: string): Lab | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("#")) return parseColor(trimmed);
+  if (isNamedColor(trimmed)) return parseColor(trimmed);
+  return parseColor(trimmed.replace(/_/g, " "));
+}
+
+/** True when a Tailwind arbitrary color value parses as a literal color. */
+export function isValidTailwindColorValue(value: string): boolean {
+  return parseTailwindColorValue(value) !== null;
+}
+
 export function colorDistance(a: Lab, b: Lab): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
@@ -343,6 +369,11 @@ export function roleOf(prefix: string): ColorRole {
 
 const isForeground = (name: string) => name === "foreground" || name.endsWith("-foreground");
 
+/** Locale-independent code-point comparison for deterministic token ordering. */
+function compareCodePoints(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /**
  * Nearest theme tokens for a color, collapsed by equal value and ordered by
  * role: text prefers `-foreground` tokens, surfaces avoid them.
@@ -365,14 +396,16 @@ export function nearestColorTokens(
 
   const prefer = role === "text" ? isForeground : (name: string) => !isForeground(name);
   let candidates = [...groups.values()]
-    .sort((a, b) => a.distance - b.distance)
+    .sort(
+      (a, b) => a.distance - b.distance || compareCodePoints(a.names[0] ?? "", b.names[0] ?? ""),
+    )
     .map(
       ({ names }) =>
         names.sort(
           (a, b) =>
             Number(prefer(b)) - Number(prefer(a)) ||
             priorityOf(a) - priorityOf(b) ||
-            a.localeCompare(b),
+            compareCodePoints(a, b),
         )[0],
     );
 

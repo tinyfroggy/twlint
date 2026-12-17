@@ -1,6 +1,7 @@
 node_modules/
 dist/
 *.tgz
+.pack-smoke-*/
 .env
 video/
 bun.lock

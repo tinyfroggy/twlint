@@ -96,13 +96,13 @@ describe("Tailwind v4 end-to-end rule execution", () => {
     expect(conflicts.map((d) => d.message).join("\n")).toContain("'p-2'");
   });
 
-  it("formats shorthand-classes removal messages without empty trailing 'with '", async () => {
+  it("reports shorthand collapses without empty trailing 'with ' and ignores conflicts", async () => {
     const result = await validateCandidateWithResult(
       state,
       designSystem,
       {
         file: path.join(V4_FIXTURE_ROOT, "src", "shorthand.tsx"),
-        text: '<div className="inline-flex block" />',
+        text: '<div className="inline-flex block px-4 py-4" />',
       },
       dependencyPaths,
       theme,
@@ -110,7 +110,7 @@ describe("Tailwind v4 end-to-end rule execution", () => {
 
     const shorthand = result.diagnostics.filter((d) => d.rule === "shorthand-classes");
     expect(shorthand).toHaveLength(1);
-    expect(shorthand[0].message).toBe("Remove `block`");
+    expect(shorthand[0].message).toBe("Replace `px-4 py-4` with `p-4`");
     expect(shorthand[0].message).not.toMatch(/with\s*$/);
   });
 

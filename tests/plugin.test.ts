@@ -92,7 +92,8 @@ describe("plugin", () => {
   it("uses a 0-based column for the reported location", () => {
     const [report] = runRule(rules["no-magic-spacing"], '\n<div className="ms-[17px]" />');
     expect(report.line).toBe(2);
-    expect(report.column).toBe(5);
+    // F-056: diagnostics point at the exact token start, not the attribute.
+    expect(report.column).toBe(16);
   });
 
   it("supports the legacy getSourceCode and getFilename accessors", () => {

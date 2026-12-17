@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { createState, getDefaultTailwindSettings } from "./tailwind-language-service-api.js";
 import { flattenColorScale } from "../core/theme-tokens.js";
 import { DEFAULT_CLASS_FUNCTIONS } from "../constants.js";
+import { TwlinterError, errorMessage } from "../core/errors.js";
 
 const require = createRequire(import.meta.url);
 
@@ -32,8 +33,23 @@ export async function createV3ValidationState(project: TailwindV3Project) {
   const loadConfig = tryRequire(projectRequire, "tailwindcss/loadConfig");
   const transformThemeValue = loadDefaultExport(tailwindDir, "lib/util/transformThemeValue.js");
 
-  const setupContextUtils = require(path.join(tailwindDir, "lib/lib/setupContextUtils.js"));
-  const generateRules = require(path.join(tailwindDir, "lib/lib/generateRules.js"));
+  // Tailwind v3 has no public JIT API; probe the known internal files and
+  // fail with an actionable error instead of a raw module-not-found crash.
+  const internal = (relativePath: string): unknown => {
+    try {
+      return require(path.join(tailwindDir, relativePath));
+    } catch (error) {
+      throw new TwlinterError(
+        "PROJECT",
+        `Unsupported Tailwind CSS v3 installation (${version}): missing internal module "${relativePath}" (${errorMessage(error)}). Supported layout: tailwindcss 3.4.x.`,
+        { cause: error },
+      );
+    }
+  };
+  const setupContextUtils = internal("lib/lib/setupContextUtils.js") as {
+    createContext: (config: unknown) => unknown;
+  };
+  const generateRules = internal("lib/lib/generateRules.js") as { generateRules: unknown };
   const expandApplyAtRules = loadDefaultExport(tailwindDir, "lib/lib/expandApplyAtRules.js");
   const evaluateTailwindFunctions = loadDefaultExport(
     tailwindDir,

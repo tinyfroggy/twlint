@@ -57,12 +57,16 @@ export class TextDocument {
     const lineOffsets = this.getLineOffsets();
     const line = Math.max(0, Math.min(position.line, lineOffsets.length - 1));
     const lineOffset = lineOffsets[line];
-    const nextLineOffset =
-      line + 1 < lineOffsets.length ? lineOffsets[line + 1] : this.content.length;
-    return Math.max(
-      lineOffset,
-      Math.min(lineOffset + Math.max(0, position.character), nextLineOffset),
-    );
+    let lineEnd = line + 1 < lineOffsets.length ? lineOffsets[line + 1] : this.content.length;
+    if (line + 1 < lineOffsets.length) {
+      // Exclude the line terminator so clamping stops at the end of line content.
+      if (lineEnd - lineOffset >= 2 && this.content.slice(lineEnd - 2, lineEnd) === "\r\n") {
+        lineEnd -= 2;
+      } else {
+        lineEnd -= 1;
+      }
+    }
+    return lineOffset + Math.min(Math.max(0, position.character), lineEnd - lineOffset);
   }
 
   private getLineOffsets(): number[] {

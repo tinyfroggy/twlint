@@ -1,47 +1,35 @@
-import path from "node:path";
+import {
+  FORMAT_BY_EXTENSION,
+  FORMAT_DESCRIPTORS,
+  formatDescriptorFor,
+  getFormatDescriptor,
+  isRelevantText,
+  maskMarkdownProse,
+} from "./formats.js";
+
+import type { FormatDescriptor, FormatKind, RelevanceOptions } from "./formats.js";
+
+export {
+  FORMAT_BY_EXTENSION,
+  FORMAT_DESCRIPTORS,
+  formatDescriptorFor,
+  getFormatDescriptor,
+  maskMarkdownProse,
+};
+export type { FormatDescriptor, FormatKind, RelevanceOptions };
 
 /**
- * SVG/JSX color attributes that can carry a literal color even when the file
- * has no class attributes. `no-raw-colors` checks these, so such files must
- * not be filtered out before the rules run.
+ * Whether a file may contain relevant Tailwind content. Known extensions are
+ * driven by the shared format descriptor registry; configured files with
+ * unknown extensions fall back to generic markup/helper/style markers so
+ * explicit `files` globs are not silently dropped.
  */
-const COLOR_ATTRIBUTE_MARKERS = ["fill=", "stroke=", "stopColor=", "floodColor=", "lightingColor="];
-
-function hasColorAttribute(text: string): boolean {
-  return COLOR_ATTRIBUTE_MARKERS.some((marker) => text.includes(marker));
-}
-
-export function mightContainTailwindClasses(file: string, text: string): boolean {
-  switch (path.extname(file)) {
-    case ".css":
-      return text.includes("@apply");
-    case ".html":
-    case ".astro":
-    case ".vue":
-    case ".svelte":
-    case ".mdx":
-      return (
-        text.includes("class=") ||
-        text.includes("class:") ||
-        text.includes("className") ||
-        hasColorAttribute(text)
-      );
-    case ".js":
-    case ".jsx":
-    case ".ts":
-    case ".tsx":
-    case ".mjs":
-    case ".cjs":
-      return (
-        text.includes("className") ||
-        text.includes("class=") ||
-        text.includes("clsx(") ||
-        text.includes("cva(") ||
-        text.includes("tw`") ||
-        text.includes("tw.") ||
-        hasColorAttribute(text)
-      );
-    default:
-      return false;
-  }
+export function mightContainTailwindClasses(
+  file: string,
+  text: string,
+  options?: RelevanceOptions,
+): boolean {
+  const descriptor = formatDescriptorFor(file);
+  if (descriptor) return descriptor.relevant(text, options);
+  return isRelevantText(text, options);
 }

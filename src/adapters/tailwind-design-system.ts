@@ -1,27 +1,45 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
-import { __unstable__loadDesignSystem } from "tailwindcss";
+import { CssPluginError } from "../core/errors.js";
 
 const require = createRequire(import.meta.url);
 
 export type LoadedDesignSystem = {
   dependencyPaths: Set<string>;
   designSystem: unknown;
+  /** CSS contents read while loading, keyed by absolute path. */
+  stylesheets: Map<string, string>;
+  warnings: string[];
 };
 
 export async function loadDesignSystem(cssEntry: string): Promise<LoadedDesignSystem> {
-  const entryCss = await readFile(cssEntry, "utf8");
-  const stylesheetCache = new Map<string, string>();
+  const warnings: string[] = [];
+  let entryCss = await readFile(cssEntry, "utf8");
+  const stylesheetCache = new Map<string, string>([[cssEntry, entryCss]]);
   const dependencyPaths = new Set<string>([cssEntry]);
+  const { __unstable__loadDesignSystem } = await import("tailwindcss");
 
-  const designSystem = await __unstable__loadDesignSystem(entryCss, {
-    base: path.dirname(cssEntry),
-    from: cssEntry,
-    loadStylesheet: async (id, base) => {
-      if (id.startsWith(".") || id.startsWith("/")) {
-        const stylesheetPath = path.resolve(base, id);
+  const load = async (css: string) => {
+    const designSystem = await __unstable__loadDesignSystem(css, {
+      base: path.dirname(cssEntry),
+      from: cssEntry,
+      loadModule: async (id, base) => (await loadModule(id, base)) as never,
+      loadStylesheet: async (id, base) => {
+        if (id.startsWith(".") || id.startsWith("/")) {
+          const stylesheetPath = path.resolve(base, id);
+          dependencyPaths.add(stylesheetPath);
+
+          return {
+            path: stylesheetPath,
+            base: path.dirname(stylesheetPath),
+            content: await readStylesheet(stylesheetPath, stylesheetCache),
+          };
+        }
+
+        const stylesheetPath = resolvePackageStylesheet(id, base);
         dependencyPaths.add(stylesheetPath);
 
         return {
@@ -29,18 +47,31 @@ export async function loadDesignSystem(cssEntry: string): Promise<LoadedDesignSy
           base: path.dirname(stylesheetPath),
           content: await readStylesheet(stylesheetPath, stylesheetCache),
         };
-      }
+      },
+    });
+    return designSystem;
+  };
 
-      const stylesheetPath = resolvePackageStylesheet(id, base);
-      dependencyPaths.add(stylesheetPath);
-
-      return {
-        path: stylesheetPath,
-        base: path.dirname(stylesheetPath),
-        content: await readStylesheet(stylesheetPath, stylesheetCache),
-      };
-    },
-  });
+  let designSystem: unknown;
+  try {
+    designSystem = await load(entryCss);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (hasPluginDirective(entryCss) && /plugin|loadModule/i.test(message)) {
+      // A missing/broken plugin must not disable every other rule (or the
+      // whole scan). Drop @plugin directives and retry once, surfacing a
+      // structured warning to the caller.
+      const stripped = stripPluginDirectives(entryCss);
+      warnings.push(`Could not load Tailwind plugin: ${message}. Continuing without @plugin.`);
+      const retryCache = new Map<string, string>([[cssEntry, stripped]]);
+      stylesheetCache.clear();
+      for (const [key, value] of retryCache) stylesheetCache.set(key, value);
+      entryCss = stripped;
+      designSystem = await load(entryCss);
+    } else {
+      throw new CssPluginError(message, { cause: error });
+    }
+  }
 
   // `@tailwindcss/language-service` expects the IntelliSense server wrappers
   // `compile(classes)` and `dependencies()` on the loaded v4 design system.
@@ -56,7 +87,50 @@ export async function loadDesignSystem(cssEntry: string): Promise<LoadedDesignSy
   return {
     dependencyPaths,
     designSystem,
+    stylesheets: stylesheetCache,
+    warnings,
   };
+}
+
+async function loadModule(
+  id: string,
+  base: string,
+): Promise<{
+  path: string;
+  base: string;
+  module: unknown;
+}> {
+  const resolver = createRequire(path.join(base, "__twlinter__.js"));
+  let resolved: string;
+  try {
+    resolved = resolver.resolve(id);
+  } catch {
+    if (id.startsWith(".") || id.startsWith("/")) {
+      resolved = path.resolve(base, id);
+    } else {
+      throw new Error(`Could not resolve Tailwind plugin or config \`${id}\` from \`${base}\`.`);
+    }
+  }
+
+  let loaded: unknown;
+  try {
+    loaded = resolver(resolved);
+  } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+    if (code !== "ERR_REQUIRE_ESM" && code !== "ERR_REQUIRE_ASYNC_MODULE") throw error;
+    loaded = await import(pathToFileURL(resolved).href);
+  }
+
+  const mod = (loaded as { default?: unknown } | null)?.default ?? loaded;
+  return { path: resolved, base: path.dirname(resolved), module: mod as never };
+}
+
+function hasPluginDirective(css: string): boolean {
+  return /(^|\n)\s*@plugin\s+/.test(css);
+}
+
+function stripPluginDirectives(css: string): string {
+  return css.replace(/(^|\n)\s*@plugin\s+[^;]*;/g, "$1");
 }
 
 async function readStylesheet(stylesheetPath: string, cache: Map<string, string>): Promise<string> {

@@ -1,14 +1,25 @@
 import type { FixChange } from "./core/diff.js";
 
+export const RESULT_SCHEMA_VERSION = 1 as const;
+
 export type DiagnosticFix = {
+  /** UTF-16 code-unit range in the original file. */
   range: [number, number];
   text: string;
+  /** Derived 1-based fix range positions for diff/SARIF consumers. */
+  startLine?: number;
+  startColumn?: number;
+  endLine?: number;
+  endColumn?: number;
 };
 
 export type Diagnostic = {
   file: string;
   line: number;
   column: number;
+  /** Optional 1-based end position when the rule knows the full range. */
+  endLine?: number;
+  endColumn?: number;
   rule: string;
   severity: "error" | "warning";
   message: string;
@@ -17,6 +28,11 @@ export type Diagnostic = {
   fix?: DiagnosticFix;
   /** Alternative replacements for the same range. */
   suggestions?: string[];
+  /** Additional machine-applicable edits (same shape as fix). */
+  edits?: DiagnosticFix[];
+  /** Whether the diagnostic carries a safe automatic edit. */
+  applicable?: boolean;
+  data?: Record<string, unknown>;
 };
 
 export type SkippedRule = {
@@ -25,7 +41,38 @@ export type SkippedRule = {
   reason: string;
 };
 
+export type FailedRule = {
+  id: string;
+  severity: "warn" | "error";
+  message: string;
+};
+
+export type SkippedFile = {
+  file: string;
+  reason: "unreadable" | "too-large" | "invalid-utf8" | "not-regular" | "not-relevant" | "error";
+  message?: string;
+};
+
+export type AppliedFix = {
+  file: string;
+  status: "applied" | "skipped" | "failed";
+  message?: string;
+};
+
+export type CacheStats = {
+  enabled: boolean;
+  hits: number;
+  misses: number;
+  invalidated: number;
+};
+
 export type LintResult = {
+  /** Machine contract version. */
+  schemaVersion?: typeof RESULT_SCHEMA_VERSION;
+  toolVersion?: string;
+  rootDir?: string;
+  /** Explicit execution outcome for agents and scripts. */
+  status?: "clean" | "findings" | "warnings" | "error" | "empty";
   matchedFiles: number;
   scannedFiles: number;
   elapsedMilliseconds: number;
@@ -34,8 +81,26 @@ export type LintResult = {
   skippedRules: SkippedRule[];
   /** Rule ids that produced diagnostics. */
   ranRules: string[];
+  /** Rules that threw while running (a tool failure, not a capability skip). */
+  failedRules?: FailedRule[];
+  /** Files that were discovered but could not be validated. */
+  skippedFiles?: SkippedFile[];
+  warnings?: string[];
+  errors?: string[];
   /** Files a `--fix` run would change (or did change). */
   changes?: FixChange[];
+  pendingChanges?: number;
+  appliedFixes?: AppliedFix[];
+  suppressedCount?: number;
+  baselinedCount?: number;
+  hiddenDiagnostics?: number;
+  hiddenWarnings?: number;
+  totalWarnings?: number;
+  cache?: CacheStats;
+  deterministic?: boolean;
+  /** Relative paths of matched/scanned files when includeFileList is set. */
+  files?: string[];
+  explain?: Array<{ id: string; status: string; reason?: string }>;
 };
 
 export type CandidateInput = {
@@ -50,6 +115,11 @@ export type TailwindDiagnostic = {
       line: number;
       character: number;
     };
+    end?: {
+      line: number;
+      character: number;
+    };
   };
   code?: string;
+  suggestions?: string[];
 };

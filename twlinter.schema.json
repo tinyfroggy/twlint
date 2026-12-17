@@ -2,30 +2,46 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/tinyfroggy/twlint/main/twlinter.schema.json",
   "title": "twlinter configuration",
-  "description": "Zero-config Tailwind CSS linter for the twlinter CLI and plugin.",
+  "description": "Zero-config Tailwind CSS linter for the twlinter CLI and plugin. Settings accept a severity, false to disable, or true to enable at the rule's default severity (warn for opt-in rules). Invalid keys and rule settings are configuration errors (exit code 2).",
   "type": "object",
   "properties": {
-    "$schema": { "type": "string" },
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema URL; ignored at runtime."
+    },
     "files": {
       "type": "array",
-      "description": "Glob patterns to scan. Defaults to the project's source files.",
-      "items": { "type": "string" }
+      "description": "Glob patterns to scan instead of the default source patterns.",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
     },
     "ignore": {
       "type": "array",
-      "description": "Extra glob patterns to skip.",
-      "items": { "type": "string" }
+      "description": "Extra glob patterns to skip, on top of built-in ignores and .gitignore files.",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "cssEntry": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Explicit Tailwind v4 CSS entry file, relative to the project root."
+    },
+    "extensions": {
+      "type": "array",
+      "description": "File extensions used to build discovery patterns when `files` is omitted (for example [\"tsx\", \"php\"]).",
+      "items": { "type": "string", "minLength": 1 }
     },
     "rules": { "$ref": "#/$defs/rules" },
     "overrides": {
       "type": "array",
-      "description": "Rule overrides scoped to files matching any of `files`.",
+      "description": "Rule overrides scoped to files matching any of `files`; matching entries merge over `rules` in declaration order.",
       "items": {
         "type": "object",
         "properties": {
           "files": {
             "type": "array",
-            "items": { "type": "string" }
+            "description": "Glob patterns this override applies to.",
+            "items": { "type": "string", "minLength": 1 }
           },
           "rules": { "$ref": "#/$defs/rules" }
         },
@@ -36,20 +52,240 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "severity": {
+      "description": "off disables the rule; warn/error set the reported severity.",
+      "enum": ["off", "warn", "error"]
+    },
+    "booleanSetting": {
+      "type": "boolean",
+      "description": "false disables the rule; true enables it at the catalog default severity (warn for opt-in rules)."
+    },
+    "ruleSetting": {
+      "description": "Severity, boolean, or [severity, options] pair.",
+      "oneOf": [
+        { "$ref": "#/$defs/severity" },
+        { "$ref": "#/$defs/booleanSetting" },
+        {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/severity" }, {}],
+          "minItems": 2,
+          "maxItems": 2
+        }
+      ]
+    },
+    "policyOptions": {
+      "type": "object",
+      "description": "Class policy patterns; deny takes precedence over allow. Patterns are globs matched against class tokens.",
+      "properties": {
+        "allow": {
+          "type": "array",
+          "description": "Class patterns this rule leaves alone.",
+          "items": { "type": "string" }
+        },
+        "deny": {
+          "type": "array",
+          "description": "Class patterns that are always reported (deny wins over allow).",
+          "items": { "type": "string" }
+        },
+        "message": {
+          "type": "string",
+          "description": "Custom message. Supports {{className}} and {{file}} placeholders."
+        }
+      },
+      "additionalProperties": false
+    },
+    "policySetting": {
+      "description": "Severity/boolean, or [severity, class policy options].",
+      "oneOf": [
+        { "$ref": "#/$defs/severity" },
+        { "$ref": "#/$defs/booleanSetting" },
+        {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/severity" }, { "$ref": "#/$defs/policyOptions" }],
+          "minItems": 2,
+          "maxItems": 2
+        }
+      ]
+    },
+    "noRawColorsOptions": {
+      "type": "object",
+      "description": "Options for no-raw-colors. deny takes precedence over allow; component contracts scope rules by JSX tag name.",
+      "properties": {
+        "allow": {
+          "type": "array",
+          "description": "Class patterns allowed by default, e.g. [\"*-amber-100\"].",
+          "items": { "type": "string" }
+        },
+        "deny": {
+          "type": "array",
+          "description": "Class patterns always reported (deny wins over allow).",
+          "items": { "type": "string" }
+        },
+        "message": {
+          "type": "string",
+          "description": "Custom message. Supports {{className}}, {{file}}, {{tokens}}, and {{suggestions}}."
+        },
+        "scanAllStrings": {
+          "type": "boolean",
+          "description": "Scan every string literal, not just recognized class sites."
+        },
+        "mergeFunctions": {
+          "type": "array",
+          "description": "Extra merge functions whose arguments are class lists, e.g. [\"customMerge\"].",
+          "items": { "type": "string" }
+        },
+        "variantFunctions": {
+          "type": "array",
+          "description": "Extra variant functions whose object values are class lists.",
+          "items": { "type": "string" }
+        },
+        "contracts": {
+          "type": "array",
+          "description": "Component-scoped allow/deny/message overrides matched against the JSX tag name.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "pattern": {
+                "type": "string",
+                "description": "JavaScript regular expression matched against the component tag name."
+              },
+              "allow": { "type": "array", "items": { "type": "string" } },
+              "deny": { "type": "array", "items": { "type": "string" } },
+              "message": { "type": "string" }
+            },
+            "required": ["pattern"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "noRawColorsSetting": {
+      "description": "Severity/boolean, or [severity, no-raw-colors options].",
+      "oneOf": [
+        { "$ref": "#/$defs/severity" },
+        { "$ref": "#/$defs/booleanSetting" },
+        {
+          "type": "array",
+          "prefixItems": [{ "$ref": "#/$defs/severity" }, { "$ref": "#/$defs/noRawColorsOptions" }],
+          "minItems": 2,
+          "maxItems": 2
+        }
+      ]
+    },
     "rules": {
       "type": "object",
-      "description": "Rule id to severity, optionally with rule options.",
-      "additionalProperties": {
-        "oneOf": [
-          { "enum": ["off", "warn", "error"] },
-          { "type": "boolean" },
-          {
-            "type": "array",
-            "prefixItems": [{ "enum": ["off", "warn", "error"] }, {}],
-            "minItems": 2,
-            "maxItems": 2
-          }
-        ]
+      "description": "Rule id to setting. Unlisted rules keep their catalog default severity.",
+      "additionalProperties": false,
+      "properties": {
+        "no-duplicate-utilities": {
+          "description": "Disallow the same utility appearing more than once in one class list.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "prefer-truncate-shorthand": {
+          "description": "Prefer the `truncate` shorthand over its three component utilities.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "no-important-abuse": {
+          "description": "Disallow stacking many `!` important utilities in one class list.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "no-sr-only-display-conflict": {
+          "description": "Disallow `sr-only` combined with a display utility that overrides it.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "consistent-negative-arbitrary-values": {
+          "description": "Prefer the `-utility-[value]` form over a negative value in brackets.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "require-flex-for-flex-utilities": {
+          "description": "Require `flex` or `inline-flex` for flex direction and wrap utilities.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "prefer-theme-scale": {
+          "description": "Prefer Tailwind spacing scale and font-size tokens over arbitrary values.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "no-magic-spacing": {
+          "description": "Disallow arbitrary spacing values that land off the spacing scale.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "detect-conflicts-in-template-literals": {
+          "description": "Disallow duplicate utilities across parts of a template literal.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "prefer-design-tokens": {
+          "description": "Prefer theme color tokens over raw hex colors in arbitrary values.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "no-raw-colors": {
+          "description": "Disallow raw Tailwind palette colors in classes and color attributes.",
+          "$ref": "#/$defs/noRawColorsSetting"
+        },
+        "suggestCanonicalClasses": {
+          "description": "Suggest canonical class forms, e.g. `w-[350px]` -> `w-87.5`.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "cssConflict": {
+          "description": "Disallow conflicting utilities such as `block` and `hidden`.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "usedBlocklistedClass": {
+          "description": "Disallow classes blocked by the Tailwind configuration.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "shorthand-classes": {
+          "description": "Suggest class lists that collapse to fewer utilities.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "no-unknown-classes": {
+          "description": "Disallow classes Tailwind cannot generate, with spelling suggestions.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "no-deprecated-classes": {
+          "description": "Disallow utilities removed or deprecated in Tailwind CSS v4.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "prefer-shorthand-spacing": {
+          "description": "Prefer `p-4` over `px-4 py-4` and other collapsible utility pairs.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "prefer-slash-opacity": {
+          "description": "Prefer `bg-black/50` over the removed `bg-opacity-*` utilities.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "require-static-classes": {
+          "description": "Disallow class lists built by string concatenation or interpolation.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "no-arbitrary-values": {
+          "description": "Disallow arbitrary values such as `p-[13px]` unless explicitly allowed. Off by default.",
+          "$ref": "#/$defs/policySetting"
+        },
+        "prefer-logical-properties": {
+          "description": "Prefer logical properties such as `ms-4` over `ml-4` for RTL support. Off by default.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "no-inline-styles": {
+          "description": "Disallow inline `style` attributes in favor of Tailwind utilities. Off by default.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "no-unnecessary-whitespace": {
+          "description": "Disallow repeated or trailing whitespace inside class lists.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "enforce-important-position": {
+          "description": "Enforce the v4 trailing `!` important modifier position.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "enforce-variable-syntax": {
+          "description": "Prefer the v4 `(--var)` shorthand over `[var(--var)]`.",
+          "$ref": "#/$defs/ruleSetting"
+        },
+        "no-restricted-classes": {
+          "description": "Disallow classes listed in the project's `deny` policy. Off by default.",
+          "$ref": "#/$defs/policySetting"
+        }
       }
     }
   }

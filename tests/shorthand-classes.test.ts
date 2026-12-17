@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { TextDocument } from "../src/core/text-document.js";
-import { getShorthandClassDiagnostics } from "../src/core/shorthand-classes.js";
+import {
+  createShorthandCache,
+  getShorthandClassDiagnostics,
+} from "../src/core/shorthand-classes.js";
 
 describe("getShorthandClassDiagnostics", () => {
   const mockDesignSystem = {
@@ -363,7 +366,7 @@ describe("getShorthandClassDiagnostics", () => {
     expect(diags).toHaveLength(1);
   });
 
-  it("uses Remove wording when canonicalization only removes a single class", () => {
+  it("does not attribute pure CSS-conflict removals to shorthand-classes", () => {
     mockDesignSystem.canonicalizeCandidates.mockImplementation((candidates: string[]) => {
       if (candidates[0] === "inline-flex" && candidates[1] === "block") {
         return ["inline-flex"];
@@ -379,11 +382,10 @@ describe("getShorthandClassDiagnostics", () => {
     );
     const diags = getShorthandClassDiagnostics(mockDesignSystem, doc, "/test.tsx");
 
-    expect(diags).toHaveLength(1);
-    expect(diags[0].message).toBe("Remove `block`");
+    expect(diags).toEqual([]);
   });
 
-  it("uses Remove wording and deduplicates when multiple classes are removed with none added", () => {
+  it("does not report duplicate/conflict removal-only canonicalization", () => {
     mockDesignSystem.canonicalizeCandidates.mockImplementation(() => ["inline-flex"]);
 
     const doc = TextDocument.create(
@@ -394,7 +396,64 @@ describe("getShorthandClassDiagnostics", () => {
     );
     const diags = getShorthandClassDiagnostics(mockDesignSystem, doc, "/test.tsx");
 
+    expect(diags).toEqual([]);
+  });
+
+  it("collapses common patterns locally without calling the design system", () => {
+    const canonicalize = vi.fn(() => {
+      throw new Error("should not be called for ordinary shorthand lists");
+    });
+    const designSystem = { canonicalizeCandidates: canonicalize };
+    const doc = TextDocument.create(
+      "file:///test.tsx",
+      "typescriptreact",
+      1,
+      '<div className="w-full h-full rounded-tl-lg rounded-tr-lg rounded-bl-lg rounded-br-lg" />',
+    );
+    const diags = getShorthandClassDiagnostics(designSystem, doc, "/test.tsx");
     expect(diags).toHaveLength(1);
-    expect(diags[0].message).toBe("Remove `block flex`");
+    expect(diags[0].message).toContain("size-full");
+    expect(diags[0].message).toContain("rounded-lg");
+    expect(canonicalize).not.toHaveBeenCalled();
+  });
+
+  it("keeps variants/prefixes and reports paths relative to rootDir", () => {
+    const designSystem = { canonicalizeCandidates: vi.fn((classes: string[]) => classes) };
+    const file = "/project/src/tw.tsx";
+    const doc = TextDocument.create(
+      "file:///project/src/tw.tsx",
+      "typescriptreact",
+      1,
+      '<div className="tw:px-4 tw:py-4" />',
+    );
+    const diags = getShorthandClassDiagnostics(designSystem, doc, file, {
+      rootDir: "/project",
+    });
+    expect(diags).toHaveLength(1);
+    expect(diags[0].message).toContain("tw:p-4");
+    expect(diags[0].file).toBe("src/tw.tsx");
+  });
+
+  it("accepts pre-extracted text and a bounded cache", () => {
+    const designSystem = { canonicalizeCandidates: vi.fn((classes: string[]) => classes) };
+    const doc = TextDocument.create("file:///test.tsx", "typescriptreact", 1, "");
+    const cache = createShorthandCache(2);
+    const options = {
+      text: '<div className="px-4 py-4" />',
+      cache,
+    };
+    expect(getShorthandClassDiagnostics(designSystem, doc, "/test.tsx", options)).toHaveLength(1);
+    expect(getShorthandClassDiagnostics(designSystem, doc, "/test.tsx", options)).toHaveLength(1);
+    expect(cache.results.size).toBeLessThanOrEqual(2);
+
+    getShorthandClassDiagnostics(designSystem, doc, "/test.tsx", {
+      text: '<div className="pt-4 pb-4" />',
+      cache,
+    });
+    getShorthandClassDiagnostics(designSystem, doc, "/test.tsx", {
+      text: '<div className="mx-2 my-2" />',
+      cache,
+    });
+    expect(cache.results.size).toBeLessThanOrEqual(2);
   });
 });

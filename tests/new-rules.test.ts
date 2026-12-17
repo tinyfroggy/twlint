@@ -307,12 +307,12 @@ describe("no-unnecessary-whitespace", () => {
     expect(diagnostic?.fix?.text).toBe("p-4 text-sm");
   });
 
-  it("normalizes indentation in multi-line class lists", () => {
+  it("normalizes repeated spaces in multi-line class lists without fighting indentation", () => {
     const [diagnostic] = run(
       ["no-unnecessary-whitespace"],
       '<div className="\n  p-4   text-sm\n" />',
     );
-    expect(diagnostic?.fix?.text).toBe("p-4 text-sm");
+    expect(diagnostic?.fix?.text).toBe("\n  p-4 text-sm\n");
   });
 
   it("accepts a clean class list", () => {
@@ -376,11 +376,11 @@ describe("no-restricted-classes", () => {
     expect(run(["no-restricted-classes"], '<div className="bg-red-500" />')).toEqual([]);
   });
 
-  it("honours allow overrides", () => {
-    expect(
-      run(["no-restricted-classes"], '<div className="bg-red-500" />', {
-        noRestrictedClasses: { deny: ["bg-red-*"], allow: ["bg-red-500"] },
-      }),
-    ).toEqual([]);
+  it("lets deny take precedence over allow", () => {
+    const diagnostics = run(["no-restricted-classes"], '<div className="bg-red-500" />', {
+      noRestrictedClasses: { deny: ["bg-red-*"], allow: ["bg-red-500"] },
+    });
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0].message).toContain("bg-red-500");
   });
 });

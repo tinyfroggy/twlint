@@ -10,9 +10,36 @@ const CONTEXT_LINES = 3;
 /** Above this many DP cells the hunk is emitted as a plain replace. */
 const MAX_LCS_CELLS = 1_000_000;
 
-type Op = { kind: " " | "-" | "+"; line: string };
+type SourceLine = {
+  /** Line content without the trailing LF (a CR from CRLF stays in `text`). */
+  text: string;
+  /** Whether the line was terminated by a newline in the source text. */
+  hasNewline: boolean;
+};
 
-function diffOps(a: string[], b: string[]): Op[] {
+type Op = { kind: " " | "-" | "+"; line: SourceLine };
+
+function splitLines(text: string): SourceLine[] {
+  if (text === "") return [];
+
+  const lines: SourceLine[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "\n") continue;
+    lines.push({ text: text.slice(start, i), hasNewline: true });
+    start = i + 1;
+  }
+  if (start < text.length) {
+    lines.push({ text: text.slice(start), hasNewline: false });
+  }
+  return lines;
+}
+
+function sameLine(a: SourceLine, b: SourceLine): boolean {
+  return a.text === b.text && a.hasNewline === b.hasNewline;
+}
+
+function diffOps(a: SourceLine[], b: SourceLine[]): Op[] {
   if (a.length * b.length > MAX_LCS_CELLS) {
     return [
       ...a.map((line) => ({ kind: "-" as const, line })),
@@ -26,8 +53,9 @@ function diffOps(a: string[], b: string[]): Op[] {
 
   for (let i = a.length - 1; i >= 0; i--) {
     for (let j = b.length - 1; j >= 0; j--) {
-      table[i][j] =
-        a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
+      table[i][j] = sameLine(a[i], b[j])
+        ? table[i + 1][j + 1] + 1
+        : Math.max(table[i + 1][j], table[i][j + 1]);
     }
   }
 
@@ -35,7 +63,7 @@ function diffOps(a: string[], b: string[]): Op[] {
   let i = 0;
   let j = 0;
   while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) {
+    if (sameLine(a[i], b[j])) {
       ops.push({ kind: " ", line: a[i] });
       i++;
       j++;
@@ -53,6 +81,12 @@ function diffOps(a: string[], b: string[]): Op[] {
   return ops;
 }
 
+function hunkRange(startIndex: number, count: number): string {
+  // Unified diff convention: an empty side starts at the line before the hunk.
+  const start = count === 0 ? startIndex : startIndex + 1;
+  return `${start},${count}`;
+}
+
 /**
  * A single-hunk unified diff. Changes are found by trimming the common line
  * prefix and suffix, then diffing the remaining window with `CONTEXT_LINES`
@@ -66,15 +100,15 @@ export function unifiedDiff(
 ): string | null {
   if (original === result) return null;
 
-  const a = original.split("\n");
-  const b = result.split("\n");
+  const a = splitLines(original);
+  const b = splitLines(result);
 
   let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  while (start < a.length && start < b.length && sameLine(a[start], b[start])) start++;
 
   let endA = a.length;
   let endB = b.length;
-  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+  while (endA > start && endB > start && sameLine(a[endA - 1], b[endB - 1])) {
     endA--;
     endB--;
   }
@@ -84,15 +118,18 @@ export function unifiedDiff(
   const toB = Math.min(b.length, endB + CONTEXT_LINES);
 
   const ops = diffOps(a.slice(from, toA), b.slice(from, toB));
-  const oldCount = toA - from;
-  const newCount = toB - from;
+  const oldCount = ops.filter((op) => op.kind !== "+").length;
+  const newCount = ops.filter((op) => op.kind !== "-").length;
 
   const lines = [
     `--- ${oldLabel}`,
     `+++ ${newLabel}`,
-    `@@ -${from + 1},${oldCount} +${from + 1},${newCount} @@`,
+    `@@ -${hunkRange(from, oldCount)} +${hunkRange(from, newCount)} @@`,
   ];
-  for (const op of ops) lines.push(`${op.kind}${op.line}`);
+  for (const op of ops) {
+    lines.push(`${op.kind}${op.line.text}`);
+    if (!op.line.hasNewline) lines.push("\\ No newline at end of file");
+  }
 
   return lines.join("\n");
 }

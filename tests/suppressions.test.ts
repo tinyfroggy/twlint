@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vitest";
 
-import { createSuppressionMatcher, filterSuppressed } from "../src/core/suppressions.js";
+import {
+  createSuppressionMatcher,
+  filterSuppressed,
+  findUnknownSuppressionRules,
+  inspectSuppressions,
+} from "../src/core/suppressions.js";
 import type { Diagnostic } from "../src/types.js";
 
 function diagnostic(line: number, rule = "no-raw-colors"): Diagnostic {
@@ -101,5 +106,120 @@ describe("inline suppressions", () => {
     expect(filtered).toHaveLength(2);
     expect(filtered[0].line).toBe(1);
     expect(filtered[1].rule).toBe("no-magic-spacing");
+  });
+
+  it("ignores directives inside string literals", () => {
+    const text = [
+      'const url = "https://example.com/twlint-disable-next-line no-raw-colors";',
+      "const html = '<!-- twlint-disable no-raw-colors -->';",
+      "const tpl = `// twlint-disable-next-line no-magic-spacing`;",
+      '<div className="bg-[#fff]" />',
+    ].join("\n");
+    const matches = createSuppressionMatcher(text);
+
+    expect(matches(1, "no-raw-colors")).toBe(false);
+    expect(matches(2, "no-raw-colors")).toBe(false);
+    expect(matches(3, "no-magic-spacing")).toBe(false);
+    expect(matches(4, "no-raw-colors")).toBe(false);
+  });
+
+  it("recognizes directives on later lines of multiline block and HTML comments", () => {
+    const text = [
+      "/*",
+      " * twlint-disable no-raw-colors",
+      " */",
+      '<div className="bg-[#fff]" />',
+      "<!--",
+      "  twlint-disable-line no-magic-spacing",
+      "-->",
+      "/*",
+      "  twlint-disable-next-line no-important-abuse */",
+      '<div className="!p-4" />',
+    ].join("\n");
+    const matches = createSuppressionMatcher(text);
+
+    expect(matches(4, "no-raw-colors")).toBe(true);
+    expect(matches(6, "no-magic-spacing")).toBe(true);
+    expect(matches(9, "no-important-abuse")).toBe(false);
+    expect(matches(10, "no-important-abuse")).toBe(true);
+  });
+
+  it("recognizes directives in multiline Vue comments", () => {
+    const text = [
+      "{#",
+      "  twlint-disable no-raw-colors",
+      "#}",
+      '<div className="bg-[#fff]" />',
+    ].join("\n");
+    const matches = createSuppressionMatcher(text);
+
+    expect(matches(4, "no-raw-colors")).toBe(true);
+  });
+
+  it("re-enables one rule from a multi-rule disable", () => {
+    const text = [
+      "// twlint-disable no-raw-colors, no-magic-spacing",
+      '<div className="bg-[#fff] p-[13px]" />',
+      "// twlint-enable no-raw-colors",
+      '<div className="bg-[#fff] p-[13px]" />',
+    ].join("\n");
+    const matches = createSuppressionMatcher(text);
+
+    expect(matches(2, "no-raw-colors")).toBe(true);
+    expect(matches(2, "no-magic-spacing")).toBe(true);
+    expect(matches(4, "no-raw-colors")).toBe(false);
+    expect(matches(4, "no-magic-spacing")).toBe(true);
+  });
+
+  it("carves one rule out of a bare disable while others stay suppressed", () => {
+    const text = [
+      "// twlint-disable",
+      '<div className="bg-[#fff] p-[13px]" />',
+      "// twlint-enable no-raw-colors",
+      '<div className="bg-[#fff] p-[13px]" />',
+    ].join("\n");
+    const matches = createSuppressionMatcher(text);
+
+    expect(matches(2, "no-raw-colors")).toBe(true);
+    expect(matches(2, "no-magic-spacing")).toBe(true);
+    expect(matches(4, "no-raw-colors")).toBe(false);
+    expect(matches(4, "no-magic-spacing")).toBe(true);
+    expect(matches(4, "no-important-abuse")).toBe(true);
+  });
+
+  it("supports multiple enable and disable ranges per rule", () => {
+    const text = [
+      "// twlint-disable no-raw-colors, no-magic-spacing",
+      "// twlint-enable no-raw-colors",
+      "// twlint-disable no-raw-colors",
+      "// twlint-enable",
+      '<div className="bg-[#fff] p-[13px]" />',
+    ].join("\n");
+    const matches = createSuppressionMatcher(text);
+
+    expect(matches(2, "no-raw-colors")).toBe(false);
+    expect(matches(2, "no-magic-spacing")).toBe(true);
+    expect(matches(3, "no-raw-colors")).toBe(true);
+    expect(matches(3, "no-magic-spacing")).toBe(true);
+    expect(matches(4, "no-raw-colors")).toBe(false);
+    expect(matches(4, "no-magic-spacing")).toBe(false);
+    expect(matches(5, "no-raw-colors")).toBe(false);
+    expect(matches(5, "no-magic-spacing")).toBe(false);
+  });
+
+  it("exposes directive inspection and unknown rule validation", () => {
+    const text = [
+      "// twlint-disable no-raw-colors, typo-rule",
+      "<!-- twlint-enable-next-line -->",
+    ].join("\n");
+    const info = inspectSuppressions(text);
+
+    expect(info.rules).toEqual(["no-raw-colors", "typo-rule"]);
+    expect(info.directives).toEqual([
+      { line: 1, kind: "disable", rules: ["no-raw-colors", "typo-rule"] },
+    ]);
+    expect(
+      findUnknownSuppressionRules(text, new Set(["no-raw-colors", "no-magic-spacing"])),
+    ).toEqual([{ line: 1, rule: "typo-rule" }]);
   });
 });

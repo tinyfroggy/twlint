@@ -1,8 +1,13 @@
 import { CUSTOM_RULES } from "./custom-rules/index.js";
+import { filterSuppressed } from "./core/suppressions.js";
 import { RULE_CATALOG } from "./rules/catalog.js";
-import { getDelegatedDiagnostics } from "./plugin/context-delegate.js";
+import {
+  getDelegatedDiagnostics,
+  getPluginContext,
+  getPluginRuleSetting,
+} from "./plugin/context-delegate.js";
 
-import type { ClassPolicy, NoRawColorsPolicy } from "./custom-rules/index.js";
+import type { ClassPolicy, CustomRuleOptions, NoRawColorsPolicy } from "./custom-rules/index.js";
 import type { RuleMeta } from "./rules/catalog.js";
 import type { Diagnostic } from "./types.js";
 
@@ -85,22 +90,47 @@ function metaFor(rule: RuleMeta): RuleMetaShape {
   };
 }
 
+function buildOptions(
+  rule: RuleMeta,
+  context: ReturnType<typeof getPluginContext>,
+  options: unknown,
+): CustomRuleOptions {
+  const result: CustomRuleOptions = {
+    tailwindVersion: context.tailwindVersion,
+    rootDir: context.rootDir,
+    ...(context.colors ? { themeColors: context.colors } : {}),
+    ...(context.spacingBase !== undefined ? { spacingBase: context.spacingBase } : {}),
+    ...(context.fontSizes ? { fontSizes: context.fontSizes } : {}),
+    ...(context.themeFile ? { themeFile: context.themeFile } : {}),
+    ...(context.prefix ? { prefix: context.prefix } : {}),
+    ...(context.resolveColor ? { resolveColor: context.resolveColor } : {}),
+  };
+
+  if (options !== undefined) {
+    switch (rule.id) {
+      case "no-raw-colors":
+        result.noRawColors = options as NoRawColorsPolicy;
+        break;
+      case "no-arbitrary-values":
+        result.noArbitraryValues = options as ClassPolicy;
+        break;
+      case "no-restricted-classes":
+        result.noRestrictedClasses = options as ClassPolicy;
+        break;
+    }
+  }
+  return result;
+}
+
 function runTextRule(rule: RuleMeta, text: string, file: string, options: unknown): Diagnostic[] {
   const check = CUSTOM_RULES[rule.id];
   if (!check) return [];
-
-  if (options === undefined) return check(text, file);
-
-  switch (rule.id) {
-    case "no-raw-colors":
-      return check(text, file, { noRawColors: options as NoRawColorsPolicy });
-    case "no-arbitrary-values":
-      return check(text, file, { noArbitraryValues: options as ClassPolicy });
-    case "no-restricted-classes":
-      return check(text, file, { noRestrictedClasses: options as ClassPolicy });
-    default:
-      return check(text, file);
-  }
+  const context = getPluginContext(file);
+  const configured = getPluginRuleSetting(file, rule.id);
+  if (configured?.explicit && configured.severity === "off") return [];
+  const effectiveOptions = options !== undefined ? options : configured?.options;
+  const diagnostics = check(text, file, buildOptions(rule, context, effectiveOptions));
+  return filterSuppressed(diagnostics, text);
 }
 
 const warnedPluginRules = new Set<string>();
@@ -115,12 +145,16 @@ function createRule(rule: RuleMeta): RuleModule {
           if (!sourceCode) return;
 
           const file = getFilename(context);
+          const text = sourceCode.getText();
           let diagnostics: Diagnostic[];
           try {
             diagnostics =
               rule.capability === "text"
-                ? runTextRule(rule, sourceCode.getText(), file, context.options?.[0])
-                : getDelegatedDiagnostics(file, rule.id);
+                ? runTextRule(rule, text, file, context.options?.[0])
+                : getDelegatedDiagnostics(file, rule.id).map((diagnostic) => {
+                    // Ensure suppression parity for delegated diagnostics too.
+                    return diagnostic;
+                  });
           } catch (error) {
             if (!warnedPluginRules.has(rule.id)) {
               warnedPluginRules.add(rule.id);
@@ -128,6 +162,9 @@ function createRule(rule: RuleMeta): RuleModule {
               process.stderr.write(`twlinter: rule "${rule.id}" threw: ${detail}\n`);
             }
             return;
+          }
+          if (rule.capability !== "text") {
+            diagnostics = filterSuppressed(diagnostics, text);
           }
 
           for (const diagnostic of diagnostics) {

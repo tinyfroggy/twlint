@@ -27,4 +27,28 @@ describe("TextDocument", () => {
     expect(doc.positionAt(3)).toEqual({ line: 1, character: 0 });
     expect(doc.lineCount).toBe(2);
   });
+
+  it("clamps positions past line end to the end of line content on LF documents", () => {
+    const doc = TextDocument.create("file:///a.css", "css", 1, "ab\ncd\n");
+
+    expect(doc.offsetAt({ line: 0, character: 99 })).toBe(2);
+    expect(doc.offsetAt({ line: 1, character: 99 })).toBe(5);
+    expect(doc.offsetAt({ line: 2, character: 99 })).toBe(6);
+    expect(doc.offsetAt({ line: 99, character: 99 })).toBe(6);
+    expect(doc.offsetAt({ line: -1, character: 1 })).toBe(1);
+  });
+
+  it("clamps positions past line end before CRLF terminators", () => {
+    const doc = TextDocument.create("file:///a.css", "css", 1, "ab\r\ncd");
+
+    expect(doc.offsetAt({ line: 0, character: 99 })).toBe(2);
+    expect(doc.offsetAt({ line: 1, character: 99 })).toBe(6);
+    expect(doc.offsetAt({ line: 1, character: 1 })).toBe(5);
+  });
+
+  it("handles empty documents and positions past the final line", () => {
+    const empty = TextDocument.create("file:///a.css", "css", 1, "");
+    expect(empty.offsetAt({ line: 0, character: 5 })).toBe(0);
+    expect(empty.offsetAt({ line: 3, character: 5 })).toBe(0);
+  });
 });
