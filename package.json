@@ -1,6 +1,6 @@
 {
   "name": "twlinter",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "type": "module",
   "description": "CLI for scanning projects and reporting non-canonical Tailwind CSS classes",
   "bin": {
@@ -23,7 +23,7 @@
   },
   "scripts": {
     "clean": "rm -rf dist",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node -e \"require('node:fs').chmodSync('dist/cli.js', 0o755)\"",
     "dev": "tsx src/cli.ts",
     "prepare": "(husky || true) && npm run build",
     "start": "node dist/cli.js",
