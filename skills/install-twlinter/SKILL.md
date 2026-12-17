@@ -8,12 +8,12 @@ description: Install and run twlinter, the zero-config Tailwind CSS linter, in a
 twlinter is zero-config: there is no ruleset to choose and no config file to
 create. Keep the setup small and let the reported findings drive the work.
 
-<!-- twlinter-published-version: 0.8.0 -->
+<!-- twlinter-published-version: 0.10.0 -->
 
-> **Version note:** Published npm release: `0.8.0`. `npx twlinter@latest`
-> currently resolves to 0.8.0; the repository `main` and this skill may
+> **Version note:** Published npm release: `0.10.0`. `npx twlinter@latest`
+> currently resolves to 0.10.0; the repository `main` and this skill may
 > describe unreleased changes ahead of npm (see `package.json`). Pin
-> `npx twlinter@0.8.0` for a known published version, or use a repository
+> `npx twlinter@0.10.0` for a known published version, or use a repository
 > checkout (`npm install && node dist/cli.js`) for unreleased features. Check
 > `twlinter --version` and `--help` if behavior differs. Workflow contract:
 > https://github.com/tinyfroggy/twlint/blob/main/docs/AGENT-QUICKSTART.md

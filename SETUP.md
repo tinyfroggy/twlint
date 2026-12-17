@@ -4,12 +4,12 @@ Install and run `twlinter` in the user's project. `twlinter` is zero-config:
 there are no rules to choose and no config file to create. Keep the setup
 small, and let the reported issues drive the work.
 
-<!-- twlinter-published-version: 0.8.0 -->
+<!-- twlinter-published-version: 0.10.0 -->
 
-> **Release status:** Published npm release: `0.8.0`. `npx twlinter@latest`
-> currently resolves to 0.8.0; the repository `main` may describe unreleased
+> **Release status:** Published npm release: `0.10.0`. `npx twlinter@latest`
+> currently resolves to 0.10.0; the repository `main` may describe unreleased
 > changes ahead of npm (see `package.json` for the repository version). Pin
-> `npx twlinter@0.8.0` when you need a known published version, or run the
+> `npx twlinter@0.10.0` when you need a known published version, or run the
 > unreleased CLI from a checkout with `npm install && node dist/cli.js` (see
 > the [README](./README.md)).
 

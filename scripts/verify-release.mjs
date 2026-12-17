@@ -109,7 +109,22 @@ function run(command, args, options = {}) {
 
 function npmView(spec) {
   const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  return run(npm, ["view", spec, "--json"]).stdout.replace(/^"|"$/g, "");
+  return parseNpmViewVersion(run(npm, ["view", spec, "version", "--json"]).stdout);
+}
+
+/**
+ * `npm view <spec> version --json` prints `"1.2.3"` on older npm and
+ * `["1.2.3"]` on npm 12+. Return the last version either way.
+ */
+function parseNpmViewVersion(stdout) {
+  if (!stdout) return "";
+  try {
+    const parsed = JSON.parse(stdout);
+    const value = Array.isArray(parsed) ? parsed.at(-1) : parsed;
+    return typeof value === "string" ? value : "";
+  } catch {
+    return stdout.trim().replace(/^"|"$/g, "");
+  }
 }
 
 function waitForPublished(version) {
@@ -140,7 +155,13 @@ function updateDocs(version) {
       .replace(
         /Published npm release:\s*`?[0-9]+\.[0-9]+\.[0-9]+(?:-[^\s`]+)?`?/g,
         `Published npm release: \`${version}\``,
-      );
+      )
+      .replace(
+        /currently resolves to [0-9]+\.[0-9]+\.[0-9]+(?:-[^\s;,]+)?/g,
+        `currently resolves to ${version}`,
+      )
+      .replace(/npx twlinter@[0-9]+\.[0-9]+\.[0-9]+(?:-[^\s`]+)?/g, `npx twlinter@${version}`)
+      .replace(/`[0-9]+\.[0-9]+\.[0-9]+(?:-[^\s`]+)?` today/g, `\`${version}\` today`);
     if (updated !== text) writeFileSync(filePath, updated, "utf8");
   }
 }
