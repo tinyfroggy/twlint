@@ -140,7 +140,13 @@ function updateDocs(version) {
       .replace(
         /Published npm release:\s*`?[0-9]+\.[0-9]+\.[0-9]+(?:-[^\s`]+)?`?/g,
         `Published npm release: \`${version}\``,
-      );
+      )
+      .replace(
+        /currently resolves to [0-9]+\.[0-9]+\.[0-9]+(?:-[^\s;,]+)?/g,
+        `currently resolves to ${version}`,
+      )
+      .replace(/npx twlinter@[0-9]+\.[0-9]+\.[0-9]+(?:-[^\s`]+)?/g, `npx twlinter@${version}`)
+      .replace(/`[0-9]+\.[0-9]+\.[0-9]+(?:-[^\s`]+)?` today/g, `\`${version}\` today`);
     if (updated !== text) writeFileSync(filePath, updated, "utf8");
   }
 }

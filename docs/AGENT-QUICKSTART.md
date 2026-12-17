@@ -1,8 +1,8 @@
 # twlinter agent quickstart
 
-<!-- twlinter-published-version: 0.8.0 -->
+<!-- twlinter-published-version: 0.10.0 -->
 
-Published npm release: `0.8.0`; repo `main` may include unreleased changes
+Published npm release: `0.10.0`; repo `main` may include unreleased changes
 ahead of npm (see [README](../README.md) and `package.json`). Run from the
 project root or pass `--root <dir>`.
 

@@ -15,13 +15,13 @@ Zero config. Tailwind v3 + v4. CLI + programmatic API + ESLint/Oxlint plugin.
 npx twlinter@latest
 ```
 
-<!-- twlinter-published-version: 0.8.0 -->
+<!-- twlinter-published-version: 0.10.0 -->
 
-> **Release status:** Published npm release: `0.8.0`. `npx twlinter@latest`
-> currently resolves to 0.8.0; the repository's `main` branch and this README
+> **Release status:** Published npm release: `0.10.0`. `npx twlinter@latest`
+> currently resolves to 0.10.0; the repository's `main` branch and this README
 > may describe unreleased changes ahead of npm (see `package.json` for the
 > repository version). Until those changes are published, pin a known
-> published version such as `npx twlinter@0.8.0` for agent workflows, or run
+> published version such as `npx twlinter@0.10.0` for agent workflows, or run
 > the unreleased CLI from a checkout with `npm install && node dist/cli.js`
 > (or `npm run dev -- ...`). See [Development](#development). The release
 > workflow verifies npm dist-tags and updates this note after publishing.
@@ -782,7 +782,7 @@ request, and `--max-warnings` lets a branch tolerate a known warning budget:
 
 Or use the bundled action. It defaults to `version: latest` so it works as
 soon as a release is published; pin an exact released version (for example
-`0.8.0` today, or the current package version after publishing) for
+`0.10.0` today, or the current package version after publishing) for
 reproducible CI. The action sets up Node 20 by default (`node-version` input),
 writes a job summary, and exposes outputs `exit-code`, `status`, `error-count`,
 `warning-count`, `diagnostic-count`, and `output-file`:
